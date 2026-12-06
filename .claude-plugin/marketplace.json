@@ -1,0 +1,16 @@
+{
+  "name": "abbottships",
+  "description": "abbottships' Claude Code plugins",
+  "owner": {
+    "name": "abbottships",
+    "url": "https://github.com/abbottships"
+  },
+  "plugins": [
+    {
+      "name": "github-event-bridge",
+      "source": "./plugin",
+      "description": "Push GitHub webhook events into your Claude Code sessions through a local tunnel",
+      "category": "development"
+    }
+  ]
+}
