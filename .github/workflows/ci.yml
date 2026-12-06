@@ -16,7 +16,8 @@ jobs:
         with: { node-version: 22 }
       - run: bun install --frozen-lockfile
       - run: bun run typecheck
-      - run: bun scripts/check-dist.ts
+      - run: bun scripts/check-dist.ts # Linux is the canonical build platform
+        if: runner.os == 'Linux'
       - run: bun test --timeout 30000
         env:
           GH_EVENTS_TEST_DIST: ${{ matrix.runtime == 'node-dist' && '1' || '0' }}
