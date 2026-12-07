@@ -1,5 +1,5 @@
 // Fire a signed, fake GitHub webhook at the broker, to test without GitHub.
-//   GH_EVENTS_SECRET=... bun scripts/send-test-event.ts owner/repo [pr] [conclusion] [url]
+//   GH_EVENTS_SECRET=... node scripts/send-test-event.ts owner/repo [pr] [conclusion] [url]
 // url defaults to http://127.0.0.1:8788/github; pass <tunnel>/github to test through the tunnel.
 // Ask Claude to watch first ("watch CI on PR 1 in owner/repo"), or it will only be buffered.
 import { createHmac, randomUUID } from 'node:crypto'

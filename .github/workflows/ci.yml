@@ -7,20 +7,19 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
-        runtime: [bun-src, node-dist] # shims from source under Bun, and the bundled plugin under Node
+        target: [source, bundle] # the TypeScript run directly by Node, and the committed plugin/dist bundle
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
-      - uses: oven-sh/setup-bun@v2
       - uses: actions/setup-node@v4
-        with: { node-version: 22 }
-      - run: bun install --frozen-lockfile
-      - run: bun run typecheck
-      - run: bun scripts/check-dist.ts # Linux is the canonical build platform
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run check-dist # Linux is the canonical build platform
         if: runner.os == 'Linux'
-      - run: bun test --timeout 30000
+      - run: npm test
         env:
-          GH_EVENTS_TEST_DIST: ${{ matrix.runtime == 'node-dist' && '1' || '0' }}
+          GH_EVENTS_TEST_DIST: ${{ matrix.target == 'bundle' && '1' || '0' }}
 
   validate:
     runs-on: ubuntu-latest

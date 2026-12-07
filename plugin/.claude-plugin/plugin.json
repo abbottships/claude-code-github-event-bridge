@@ -1,7 +1,7 @@
 {
   "name": "github-event-bridge",
   "displayName": "GitHub Event Bridge",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Push GitHub webhook events (CI results, reviews, comments) into your Claude Code sessions through a local tunnel, routed to the sessions that asked for them.",
   "author": {
     "name": "abbottships",
@@ -26,7 +26,7 @@
     "gh-events": {
       "command": "node",
       "args": [
-        "${CLAUDE_PLUGIN_ROOT}/dist/shim.mjs"
+        "${CLAUDE_PLUGIN_ROOT}/dist/gh-events.mjs"
       ],
       "env": {
         "GH_EVENTS_DATA": "${CLAUDE_PLUGIN_DATA}",

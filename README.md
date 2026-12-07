@@ -32,7 +32,7 @@ GitHub ──HTTPS──▶ your tunnel (e.g. cloudflared) ──▶ 127.0.0.1:8
 
 ## Install
 
-You need Claude Code with channels (v2.1.80 or later) and Node 20 or later on your PATH.
+You need Claude Code with channels (v2.1.80 or later) and Node 22.18 or later on your PATH.
 
 This repo is its own plugin marketplace (`abbottships`).
 
@@ -88,34 +88,52 @@ URL: https://github.com/acme/widgets/actions/runs/1
 
 ## Developing
 
+The source is TypeScript in `src/`. Rollup bundles it, with only the parts of each dependency it actually uses, into one file: `plugin/dist/gh-events.mjs`. That file is committed, because plugins have no build step and nothing is installed when users add the plugin. Node's type stripping also runs the source directly, so development and tests need no build.
+
+You need Node 22.18 or later.
+
 ```bash
-bun install
-bun run typecheck
-bun test                              # shims from source under Bun
-bun run build                         # bundle into plugin/dist (committed: plugins have no build step)
-GH_EVENTS_TEST_DIST=1 bun test        # the bundled plugin under Node
+npm ci
+npm run typecheck
+npm test                         # integration tests against src/, run directly by Node
+npm run build                    # bundle to plugin/dist/gh-events.mjs
+GH_EVENTS_TEST_DIST=1 npm test   # the same tests against the bundle
 claude plugin validate ./plugin && claude plugin validate .
 ```
 
+**Code map.**
+
+| File | What it does |
+|---|---|
+| `src/main.ts` | Entry point: the session server by default, the broker with `broker` |
+| `src/shim/main.ts` | The channel MCP server (`McpServer`, zod tool schemas) |
+| `src/shim/broker-client.ts` | Connects to the broker or starts it, reconnects with `p-retry`, re-registers watches |
+| `src/broker/main.ts` | Broker lifecycle: the port as lock, IPC server, idle exit, version handover |
+| `src/broker/http.ts` | Webhook endpoint: Hono, with `@octokit/webhooks` for signatures and typed events |
+| `src/broker/router.ts` | Which sessions get each event; dedupe and 24-hour buffer (`lru-cache`) |
+| `src/protocol.ts` | Typed JSON-RPC between sessions and broker (`vscode-jsonrpc`) |
+| `src/events.ts` | Typed payloads to the summary Claude reads |
+| `src/config.ts`, `src/state.ts`, `src/watches.ts`, `src/github-api.ts`, `src/log.ts` | Settings (zod), shared state files (`write-file-atomic`, `semver`), watch matching and git remotes (`hosted-git-info`), webhook registration (`@octokit/core`), logging (`pino`) |
+
 **Tests.**
-- `test/github.test.ts` runs the event parsing against GitHub's own example payloads (`@octokit/webhooks-examples`) for every supported event.
-- `test/broker.test.ts` starts real shims as fake Claude Code sessions and covers:
+- `test/events.test.ts` runs the event parsing against GitHub's own example payloads (`@octokit/webhooks-examples`) for every supported event.
+- `test/broker.test.ts` starts real sessions as fake Claude Code clients and covers:
   - each session getting only its own events, and four sessions racing to start one broker;
   - recovery after the broker is killed with SIGKILL, including the stale socket it leaves;
   - idle exit, and reporting a foreign process holding the port;
-  - standing watches by repo, the catch-up buffer, untrusted-text gating;
+  - standing watches by repo, the catch-up buffer, untrusted-text gating, tool input validation;
   - an older broker handing over to a newer plugin version.
-- **CI** runs all of it on Ubuntu, macOS and Windows, under Bun and under Node.
+- **CI** runs all of it on Ubuntu, macOS and Windows, against both the source and the bundle, and fails if the committed bundle is stale.
 
 **Trying it in Claude Code locally.**
-1. `/plugin marketplace add /path/to/claude-code-github-event-bridge`. A local-path marketplace loads in place, so run `bun run build` and restart the session to pick up changes.
+1. Run `npm run build`, then `/plugin marketplace add /path/to/claude-code-github-event-bridge`. A local-path marketplace loads in place, so rebuild and restart the session to pick up changes.
 2. Start `claude --dangerously-load-development-channels plugin:github-event-bridge@abbottships`.
 3. Ask Claude to watch something, then send a fake event:
    ```bash
-   GH_EVENTS_SECRET=... bun scripts/send-test-event.ts you/repo 1 failure
+   GH_EVENTS_SECRET=... node scripts/send-test-event.ts you/repo 1 failure
    ```
 
-**Debugging.** In a session, `list_github_watches` shows everything the broker knows. The broker's logs are `broker.log` and `broker.stderr.log` in `~/.claude/plugins/data/<plugin id>/`. Start Claude Code with `claude --debug` for the shim's side.
+**Debugging.** In a session, `list_github_watches` shows everything the broker knows. The broker's logs are `broker.log` (JSON, rotated at 1 MB) and `broker.stderr.log` in `~/.claude/plugins/data/<plugin id>/`. Start Claude Code with `claude --debug` for the session side.
 
 ## Releasing
 
@@ -123,8 +141,8 @@ Releases go out by pushing to `main`. Users get them through `/plugin marketplac
 
 Because `plugin.json` sets `version`, Claude Code keeps users on that version until it changes. So for each release:
 
-1. Bump `version` in both `package.json` and `plugin/.claude-plugin/plugin.json`.
-2. Run `bun run build` and commit `plugin/dist`. CI fails if `dist` is stale.
+1. Bump `version` in both `package.json` and `plugin/.claude-plugin/plugin.json`. A test fails if they differ.
+2. Run `npm run build` and commit `plugin/dist`. CI fails if the bundle is stale.
 
 When the new version starts, it takes over any running older broker on its own.
 
@@ -133,9 +151,10 @@ When the new version starts, it takes over any running older broker on its own.
 | Path | What it is |
 |---|---|
 | `.claude-plugin/marketplace.json` | The `abbottships` marketplace, listing the plugin at `./plugin` |
-| `plugin/` | The plugin as installed: manifest, skills, bundled `dist/` |
-| `src/` | TypeScript source for the shim and broker |
-| `test/`, `scripts/`, `examples/` | Tests, build and helper scripts, tunnel and standing-watch examples |
+| `plugin/` | The plugin as installed: manifest, skills, and the bundled `dist/gh-events.mjs` |
+| `src/` | TypeScript source |
+| `test/`, `scripts/`, `examples/` | Tests, helper scripts, tunnel and standing-watch examples |
+| `rollup.config.ts` | The bundle build |
 
 ## Limits
 

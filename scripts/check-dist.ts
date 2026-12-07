@@ -1,10 +1,12 @@
 // CI guard: plugin/dist is committed (plugins have no build step), so fail if it's stale.
+import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
-const before = ['shim', 'broker'].map(n => readFileSync(`plugin/dist/${n}.mjs`, 'utf8'))
-await import('./build.ts')
-const after = ['shim', 'broker'].map(n => readFileSync(`plugin/dist/${n}.mjs`, 'utf8'))
-if (before.some((b, i) => b !== after[i])) {
-  console.error('plugin/dist is out of date: run `bun run build` and commit the result')
+
+const FILE = 'plugin/dist/gh-events.mjs'
+const before = readFileSync(FILE, 'utf8')
+execFileSync('npm', ['run', '--silent', 'build'], { stdio: 'inherit', shell: process.platform === 'win32' })
+if (readFileSync(FILE, 'utf8') !== before) {
+  console.error(`${FILE} is out of date: run \`npm run build\` and commit the result`)
   process.exit(1)
 }
-console.log('plugin/dist is up to date')
+console.log(`${FILE} is up to date`)
