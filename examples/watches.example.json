@@ -1,0 +1,17 @@
+[
+  {
+    "id": "main-ci",
+    "repo": "your-user/your-repo",
+    "events": ["workflow_run"],
+    "actions": ["completed"],
+    "branch": "main",
+    "note": "Standing watch: CI on main. If it failed, find the failing job and tell me why."
+  },
+  {
+    "id": "reviews",
+    "repo": "your-user/your-repo",
+    "events": ["pull_request_review"],
+    "actions": ["submitted"],
+    "note": "Standing watch: a review landed on a PR in this repo."
+  }
+]

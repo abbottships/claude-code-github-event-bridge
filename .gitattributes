@@ -1,0 +1,4 @@
+# Same bytes on every OS: the committed plugin bundle must match a fresh build,
+# and plugin files installed on Windows should be identical to everywhere else.
+* text=auto eol=lf
+*.png binary

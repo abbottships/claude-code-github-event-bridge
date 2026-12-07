@@ -1,0 +1,15 @@
+# ~/.cloudflared/config.yml
+# One-off setup:
+#   cloudflared tunnel login
+#   cloudflared tunnel create gh-hooks
+#   cloudflared tunnel route dns gh-hooks gh-hooks.example.com
+# Run:  cloudflared tunnel run gh-hooks   (or `sudo cloudflared service install` to keep it up)
+tunnel: gh-hooks
+credentials-file: /Users/YOU/.cloudflared/<TUNNEL-UUID>.json
+
+ingress:
+  # Expose ONLY the webhook path. /health and anything else stay local.
+  - hostname: gh-hooks.example.com
+    path: ^/github$
+    service: http://127.0.0.1:8788   # the plugin's Port setting
+  - service: http_status:404

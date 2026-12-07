@@ -155,3 +155,16 @@ vite.config.ts.timestamp-*
 .nx/cache
 .nx/workspace-data
 .nx/migrate-runs
+
+# --- github-event-bridge ---
+# The bundled plugin code IS committed: Claude Code plugins have no install/build step.
+!plugin/dist/
+# Never commit secrets or local runtime state
+*.pem
+*.key
+config.json
+broker.json
+broker.pid
+broker.sock
+*.log
+watches.json

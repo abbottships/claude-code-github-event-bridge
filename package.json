@@ -1,0 +1,57 @@
+{
+  "name": "claude-code-github-event-bridge",
+  "version": "0.3.1",
+  "private": true,
+  "type": "module",
+  "description": "Claude Code channel plugin: GitHub webhooks via a local tunnel, routed to the sessions that asked for them",
+  "license": "MIT",
+  "author": "abbottships",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/abbottships/claude-code-github-event-bridge.git"
+  },
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "build": "rollup -c rollup.config.ts --configPlugin esbuild",
+    "dev": "node src/main.ts",
+    "typecheck": "tsc -p .",
+    "test": "vitest run",
+    "check-dist": "node scripts/check-dist.ts",
+    "send-test": "node scripts/send-test-event.ts",
+    "register": "node scripts/register-webhook.ts"
+  },
+  "dependencies": {
+    "@hono/node-server": "2.1.11",
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "@octokit/core": "7.0.8",
+    "@octokit/plugin-paginate-rest": "16.0.0",
+    "@octokit/webhooks": "14.3.0",
+    "hono": "4.13.23",
+    "hosted-git-info": "10.1.1",
+    "lru-cache": "11.5.4",
+    "p-retry": "9.0.0",
+    "pino": "10.4.0",
+    "rotating-file-stream": "4.0.0",
+    "semver": "7.8.6",
+    "vscode-jsonrpc": "10.0.2",
+    "write-file-atomic": "8.0.0",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@octokit/webhooks-examples": "7.6.1",
+    "@rollup/plugin-commonjs": "29.1.0",
+    "@rollup/plugin-json": "6.2.0",
+    "@rollup/plugin-node-resolve": "16.0.3",
+    "@types/hosted-git-info": "3.0.5",
+    "@types/node": "26.6.11",
+    "@types/semver": "7.8.0",
+    "@types/write-file-atomic": "4.0.3",
+    "esbuild": "0.28.2",
+    "rollup": "4.70.0",
+    "rollup-plugin-esbuild": "6.2.1",
+    "typescript": "7.0.2",
+    "vitest": "5.1.2"
+  }
+}

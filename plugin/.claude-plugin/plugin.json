@@ -1,0 +1,89 @@
+{
+  "name": "github-event-bridge",
+  "displayName": "GitHub Event Bridge",
+  "version": "0.3.1",
+  "description": "Push GitHub webhook events (CI results, reviews, comments) into your Claude Code sessions through a local tunnel, routed to the sessions that asked for them.",
+  "author": {
+    "name": "abbottships",
+    "url": "https://github.com/abbottships"
+  },
+  "homepage": "https://github.com/abbottships/claude-code-github-event-bridge",
+  "repository": "https://github.com/abbottships/claude-code-github-event-bridge",
+  "license": "MIT",
+  "keywords": [
+    "github",
+    "webhooks",
+    "ci",
+    "channels",
+    "cloudflared"
+  ],
+  "network": {
+    "hosts": [
+      "api.github.com"
+    ]
+  },
+  "mcpServers": {
+    "gh-events": {
+      "command": "node",
+      "args": [
+        "${CLAUDE_PLUGIN_ROOT}/dist/gh-events.mjs"
+      ],
+      "env": {
+        "GH_EVENTS_DATA": "${CLAUDE_PLUGIN_DATA}",
+        "GH_EVENTS_SECRET": "${user_config.webhook_secret}",
+        "GH_EVENTS_ALLOWED_REPOS": "${user_config.allowed_repos}",
+        "GH_EVENTS_PUBLIC_URL": "${user_config.public_url}",
+        "GH_EVENTS_TRUSTED_AUTHORS": "${user_config.trusted_authors}",
+        "GH_EVENTS_IGNORE_SENDERS": "${user_config.ignore_senders}",
+        "GH_EVENTS_PORT": "${user_config.port}"
+      }
+    }
+  },
+  "channels": [
+    {
+      "server": "gh-events",
+      "displayName": "GitHub events",
+      "userConfig": {
+        "webhook_secret": {
+          "type": "string",
+          "title": "Webhook secret",
+          "description": "Shared secret set on your GitHub webhooks, or a reference so it is not stored in plaintext: keychain:<item name> (macOS Keychain, Linux libsecret) or file:<path>. See the README.",
+          "sensitive": true,
+          "required": true
+        },
+        "allowed_repos": {
+          "type": "string",
+          "title": "Allowed repos",
+          "description": "Comma-separated owner/repo or owner/* patterns. Events from anything else are dropped.",
+          "required": true
+        },
+        "public_url": {
+          "type": "string",
+          "title": "Tunnel URL",
+          "description": "Your static tunnel hostname, e.g. https://gh-hooks.example.com. Used to register webhooks.",
+          "default": ""
+        },
+        "trusted_authors": {
+          "type": "string",
+          "title": "Trusted authors",
+          "description": "Comma-separated GitHub logins whose PR titles, reviews and comments Claude may read. Empty = nobody's; * = anyone's (private repos only).",
+          "default": ""
+        },
+        "ignore_senders": {
+          "type": "string",
+          "title": "Ignored senders",
+          "description": "Comma-separated logins to ignore entirely, such as your agent's own bot, so it doesn't wake itself.",
+          "default": ""
+        },
+        "port": {
+          "type": "number",
+          "title": "Local port",
+          "description": "Port the broker listens on; point your tunnel at http://127.0.0.1:<port>/github.",
+          "default": 8788,
+          "min": 1024,
+          "max": 65535
+        }
+      }
+    }
+  ]
+}
