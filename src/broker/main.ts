@@ -185,11 +185,19 @@ export async function runBroker(): Promise<void> {
 
   function shutdown(reason: string) {
     log.info({ reason }, 'shutting down')
-    ipc?.close()
-    http?.close()
-    if (process.platform !== 'win32' && existsSync(SOCK)) unlinkSync(SOCK)
-    if (existsSync(PID_FILE) && readFileSync(PID_FILE, 'utf8') === String(process.pid)) unlinkSync(PID_FILE)
-    log.flush()
+    // Each step runs on its own, so one failure (e.g. a file Windows has locked) can't skip the rest.
+    const step = (what: string, fn: () => void) => {
+      try {
+        fn()
+      } catch (err) {
+        log.warn({ err }, `shutdown: ${what} failed`)
+      }
+    }
+    step('close ipc', () => ipc?.close())
+    step('close http', () => http?.close())
+    step('remove socket', () => process.platform !== 'win32' && existsSync(SOCK) && unlinkSync(SOCK))
+    step('remove pid file', () => existsSync(PID_FILE) && readFileSync(PID_FILE, 'utf8') === String(process.pid) && unlinkSync(PID_FILE))
+    step('flush log', () => log.flush())
     // Closing the server doesn't drop live connections; exiting does, and sessions then reconnect.
     setTimeout(() => process.exit(0), 50)
   }

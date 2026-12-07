@@ -24363,11 +24363,18 @@ async function runBroker() {
   }
   function shutdown(reason) {
     log.info({ reason }, "shutting down");
-    ipc?.close();
-    http?.close();
-    if (process.platform !== "win32" && existsSync(SOCK)) unlinkSync(SOCK);
-    if (existsSync(PID_FILE) && readFileSync(PID_FILE, "utf8") === String(process.pid)) unlinkSync(PID_FILE);
-    log.flush();
+    const step = (what, fn) => {
+      try {
+        fn();
+      } catch (err) {
+        log.warn({ err }, `shutdown: ${what} failed`);
+      }
+    };
+    step("close ipc", () => ipc?.close());
+    step("close http", () => http?.close());
+    step("remove socket", () => process.platform !== "win32" && existsSync(SOCK) && unlinkSync(SOCK));
+    step("remove pid file", () => existsSync(PID_FILE) && readFileSync(PID_FILE, "utf8") === String(process.pid) && unlinkSync(PID_FILE));
+    step("flush log", () => log.flush());
     setTimeout(() => process.exit(0), 50);
   }
   function loadStandingWatches() {

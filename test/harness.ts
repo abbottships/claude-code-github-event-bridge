@@ -39,7 +39,8 @@ export class Env {
 
   async health(): Promise<{ sessions: number; version: string } | null> {
     try {
-      const r = await fetch(`http://127.0.0.1:${this.port}/health`)
+      // No keep-alive: a reused socket the server already dropped would read as "down".
+      const r = await fetch(`http://127.0.0.1:${this.port}/health`, { headers: { connection: 'close' } })
       return r.ok ? ((await r.json()) as { sessions: number; version: string }) : null
     } catch {
       return null
@@ -158,6 +159,16 @@ export class Session {
 
   async close() {
     await this.client.close().catch(() => undefined)
+  }
+}
+
+/** Whether a process is still running. */
+export function alive(pid: number): boolean {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code === 'EPERM'
   }
 }
 

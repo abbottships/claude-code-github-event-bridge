@@ -3,7 +3,7 @@ import { createServer } from 'node:http'
 import { once } from 'node:events'
 import { join } from 'node:path'
 import { afterEach, describe, expect, test } from 'vitest'
-import { comment, DIST, Env, runDone, sleep, until } from './harness.ts'
+import { alive, comment, DIST, Env, runDone, sleep, until } from './harness.ts'
 
 let env: Env
 afterEach(async () => {
@@ -91,9 +91,11 @@ describe('resilience', () => {
     env = new Env()
     const a = await env.session({ env: { GH_EVENTS_IDLE_MINUTES: '0.02' } }) // about 1.2s
     expect(await env.health()).not.toBeNull()
+    const pid = env.brokerPid()!
     await a.close()
-    await until(async () => (await env.health()) === null, 6000, 'idle broker to exit')
+    await until(() => !alive(pid), 10_000, 'idle broker process to exit')
     expect(env.brokerPid()).toBeNull()
+    expect(await env.health()).toBeNull()
   })
 
   test('a foreign process on the webhook port is reported, not silently ignored', async () => {
