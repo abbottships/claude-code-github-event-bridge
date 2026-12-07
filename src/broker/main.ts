@@ -18,6 +18,9 @@ import { ensureDir, readConfig } from '../state.ts'
 import { createApp } from './http.ts'
 import { Router, type Session } from './router.ts'
 
+const OWNER_CHECK_MS = 3000
+const HTTP_RETRY_MS = 2000
+
 /** Run the broker in this process. Nothing happens at import time, so the session and broker can share one bundle. */
 export async function runBroker(): Promise<void> {
   const DIR = dataDir()
@@ -74,6 +77,13 @@ export async function runBroker(): Promise<void> {
   writeFileSync(PID_FILE, String(process.pid))
   log.info({ version: VERSION, port: config.port, http: httpError ?? 'up', ipc: SOCK }, 'broker started')
   armIdleTimer()
+  // Whichever broker's pid is in broker.pid owns the data dir. If it's someone else's, or the file is gone (the
+  // data dir was wiped by a reinstall), this broker is an orphan that nobody can reach: stand down and free the port.
+  setInterval(() => {
+    if (!ownsDataDir()) shutdown('another broker owns the data dir, or it was removed', true)
+  }, OWNER_CHECK_MS).unref()
+  // A broker that couldn't get the port keeps trying, so it recovers when the previous holder exits.
+  if (httpError) retryHttp()
   process.on('SIGTERM', () => shutdown('SIGTERM'))
   process.on('SIGINT', () => shutdown('SIGINT'))
 
@@ -86,8 +96,7 @@ export async function runBroker(): Promise<void> {
     })
     http = createAdaptorServer({ fetch: app.fetch }) as HttpServer
     try {
-      http.listen(config.port, '127.0.0.1')
-      await once(http, 'listening')
+      await listenHttp()
     } catch (err) {
       const code = (err as NodeJS.ErrnoException).code
       if (code === 'EADDRINUSE') {
@@ -103,6 +112,32 @@ export async function runBroker(): Promise<void> {
       // Keep serving the socket so sessions can see why nothing arrives.
       httpError = `port ${config.port} unavailable (${code ?? (err as Error).message})`
       log.error(httpError)
+    }
+  }
+
+  async function listenHttp() {
+    http.listen(config.port, '127.0.0.1')
+    await once(http, 'listening')
+    httpError = undefined
+  }
+
+  function retryHttp() {
+    const timer = setInterval(() => {
+      listenHttp().then(
+        () => {
+          clearInterval(timer)
+          log.info({ port: config.port }, 'got the webhook port after retrying')
+        },
+        () => {}, // still taken; try again next time
+      )
+    }, HTTP_RETRY_MS)
+  }
+
+  function ownsDataDir(): boolean {
+    try {
+      return readFileSync(PID_FILE, 'utf8') === String(process.pid)
+    } catch {
+      return false
     }
   }
 
@@ -198,7 +233,11 @@ export async function runBroker(): Promise<void> {
       idleTimer = setTimeout(() => shutdown(`idle for ${config.idleMinutes} min with no sessions`), config.idleMinutes * 60_000)
   }
 
-  function shutdown(reason: string) {
+  /**
+   * `standDown`: this broker no longer owns the data dir. It must not touch the socket or pid file,
+   * which now belong to another broker, and closing a Unix socket server would unlink the socket path.
+   */
+  function shutdown(reason: string, standDown = false) {
     log.info({ reason }, 'shutting down')
     // Each step runs on its own, so one failure (e.g. a file Windows has locked) can't skip the rest.
     const step = (what: string, fn: () => void) => {
@@ -208,10 +247,10 @@ export async function runBroker(): Promise<void> {
         log.warn({ err }, `shutdown: ${what} failed`)
       }
     }
-    step('close ipc', () => ipc?.close())
+    if (!standDown) step('close ipc', () => ipc?.close())
     step('close http', () => http?.close())
-    step('remove socket', () => process.platform !== 'win32' && existsSync(SOCK) && unlinkSync(SOCK))
-    step('remove pid file', () => existsSync(PID_FILE) && readFileSync(PID_FILE, 'utf8') === String(process.pid) && unlinkSync(PID_FILE))
+    if (!standDown) step('remove socket', () => process.platform !== 'win32' && existsSync(SOCK) && unlinkSync(SOCK))
+    if (!standDown) step('remove pid file', () => existsSync(PID_FILE) && readFileSync(PID_FILE, 'utf8') === String(process.pid) && unlinkSync(PID_FILE))
     step('flush log', () => log.flush())
     // Closing the server doesn't drop live connections; exiting does, and sessions then reconnect.
     setTimeout(() => process.exit(0), 50)

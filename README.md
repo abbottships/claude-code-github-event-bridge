@@ -28,7 +28,7 @@ GitHub ──HTTPS──▶ your tunnel (e.g. cloudflared) ──▶ 127.0.0.1:8
   - **Watches** created with `watch_github` belong to the session that made them. If the broker restarts, each shim re-registers its watches.
   - **Standing watches** (`watches.json` in the plugin data dir) go to every session whose project's git remote matches the repo.
   - **The buffer** keeps everything that passes the filters for 24 hours, whether or not anyone was watching. `recent_github_events` reads it.
-- **Upgrades.** When a session running a newer plugin version connects, the old broker steps aside. The newest session's settings and the newest broker build are recorded in the data dir, so restarts settle on the new version instead of flipping back and forth with older sessions.
+- **Upgrades.** When a session running a newer plugin version connects, the old broker steps aside. The newest session's settings and the newest broker build are recorded in the data dir, so restarts settle on the new version instead of flipping back and forth with older sessions. The broker whose pid is in `broker.pid` owns the data dir; any other broker, or one whose data dir was wiped by a reinstall, stands down within a few seconds and frees the webhook port. A broker that can't get the port keeps retrying, so it recovers once the old holder exits.
 
 ## Install
 
