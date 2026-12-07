@@ -22,8 +22,11 @@ export async function runShim(): Promise<void> {
   const session: SessionInfo = { pid: process.pid, cwd, repos: gitRepos(cwd), startedAt: Date.now() }
 
   if (!config.secret) log.warn('no webhook secret set: the broker will reject every webhook')
-  publishConfig(dir, { startedAt: session.startedAt, config })
-  publishBroker(dir, { version: VERSION, path: ENTRY })
+  const [wroteConfig, wroteBroker] = await Promise.all([
+    publishConfig(dir, { startedAt: session.startedAt, config }),
+    publishBroker(dir, { version: VERSION, path: ENTRY }),
+  ])
+  if (!wroteConfig || !wroteBroker) log.warn({ wroteConfig, wroteBroker }, 'could not update shared state files; continuing')
 
   const broker = new BrokerClient(dir, session, log)
   let nextWatch = 1

@@ -97,6 +97,7 @@ const ChannelNotification = z.object({
 export class Session {
   readonly client = new Client({ name: 'fake-claude-code', version: '0' })
   readonly received: { content: string; meta: Record<string, string> }[] = []
+  stderr = ''
   private readonly env: Env
   private readonly opts: SessionOpts
 
@@ -107,8 +108,7 @@ export class Session {
 
   async start() {
     this.client.setNotificationHandler(ChannelNotification, n => void this.received.push(n.params))
-    await this.client.connect(
-      new StdioClientTransport({
+    const transport = new StdioClientTransport({
         command: process.execPath,
         args: [this.opts.entry ?? defaultEntry()],
         cwd: this.opts.cwd,
@@ -123,10 +123,22 @@ export class Session {
           ...(this.opts.cwd ? { CLAUDE_PROJECT_DIR: this.opts.cwd } : {}),
           ...this.opts.env,
         },
-        stderr: process.env.DEBUG ? 'inherit' : 'ignore',
-      }),
-    )
-    await this.waitConnected()
+        stderr: 'pipe',
+      })
+    transport.stderr?.on('data', (b: Buffer) => {
+      this.stderr += b.toString()
+      if (process.env.DEBUG) process.stderr.write(b)
+    })
+    try {
+      await this.client.connect(transport)
+    } catch (err) {
+      throw new Error(`session failed to start: ${(err as Error).message}\n--- session stderr ---\n${this.stderr}`, { cause: err })
+    }
+    try {
+      await this.waitConnected()
+    } catch (err) {
+      throw new Error(`${(err as Error).message}\n--- session stderr ---\n${this.stderr}`, { cause: err })
+    }
   }
 
   async call(name: string, args: Record<string, unknown> = {}) {
