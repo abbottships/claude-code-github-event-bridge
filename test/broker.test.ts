@@ -80,7 +80,8 @@ describe('resilience', () => {
     await until(async () => (await env.health()) !== null && env.brokerPid() !== orphan, 15_000, 'a fresh broker to take over')
   })
 
-  test('an unreachable old broker still holding the port is replaced by the new one', async () => {
+  // Windows has no socket file to delete: the broker listens on a named pipe, so this scenario can't arise there.
+  test.skipIf(process.platform === 'win32')('an unreachable old broker still holding the port is replaced by the new one', async () => {
     env = new Env()
     await env.session()
     const old = env.brokerPid()!
