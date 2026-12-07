@@ -1,7 +1,7 @@
 {
   "name": "github-event-bridge",
   "displayName": "GitHub Event Bridge",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Push GitHub webhook events (CI results, reviews, comments) into your Claude Code sessions through a local tunnel, routed to the sessions that asked for them.",
   "author": {
     "name": "abbottships",
@@ -47,7 +47,7 @@
         "webhook_secret": {
           "type": "string",
           "title": "Webhook secret",
-          "description": "Shared secret set on your GitHub webhooks. Generate one with: openssl rand -hex 32",
+          "description": "Shared secret set on your GitHub webhooks, or a reference so it is not stored in plaintext: keychain:<item name> (macOS Keychain, Linux libsecret) or file:<path>. See the README.",
           "sensitive": true,
           "required": true
         },

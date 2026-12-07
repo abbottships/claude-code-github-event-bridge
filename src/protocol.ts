@@ -52,6 +52,8 @@ export interface Welcome {
 }
 export interface BrokerStatus {
   broker: { pid: number; version: string; listening: boolean; error: string | null; port: number; publicUrl: string | null }
+  /** Whether these are set, never their values, so setup can tell what is missing. */
+  configured: { webhookSecret: boolean; trustedAuthors: boolean }
   allowedRepos: string[]
   sessions: { cwd?: string; repos?: string[]; watches: number; you: boolean }[]
   standingWatches: { id: string; repo: string; note: string }[]

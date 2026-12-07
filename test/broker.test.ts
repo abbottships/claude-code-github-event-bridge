@@ -21,6 +21,8 @@ describe('one broker, many sessions', () => {
     const b = await env.session()
     expect((await a.status()).broker.pid).toBe((await b.status()).broker.pid)
     expect((await env.health())?.sessions).toBe(2)
+    expect((await a.status()).configured).toEqual({ webhookSecret: true, trustedAuthors: true }) // booleans only
+    expect(JSON.stringify(await a.status())).not.toContain('test-secret')
 
     expect((await a.call('watch_github', watchPr(1))).text).toContain('watching as')
     expect((await b.call('watch_github', watchPr(2))).text).toContain('watching as')
@@ -52,6 +54,19 @@ describe('one broker, many sessions', () => {
     expect(env.brokerPid()).toBe(pid)
     await env.hook('workflow_run', runDone('success', 5))
     await until(() => b.received.length === 1)
+  })
+})
+
+describe('secret references', () => {
+  test('a file: reference is resolved by the broker, and the value never lands in config.json', async () => {
+    env = new Env()
+    const f = join(env.dir, 'secret.txt')
+    writeFileSync(f, 'file-held-secret\n')
+    const a = await env.session({ env: { GH_EVENTS_SECRET: `file:${f}` } })
+    expect(await env.hook('workflow_run', runDone('failure', 1), { secret: 'file-held-secret' })).toBe(202)
+    expect(await env.hook('workflow_run', runDone('failure', 1), { secret: 'wrong' })).toBe(401)
+    expect((await a.status()).configured.webhookSecret).toBe(true)
+    expect(readFileSync(join(env.dir, 'config.json'), 'utf8')).not.toContain('file-held-secret')
   })
 })
 

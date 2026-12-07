@@ -11,7 +11,7 @@ import { createAdaptorServer } from '@hono/node-server'
 import gt from 'semver/functions/gt.js'
 import { z } from 'zod'
 import type { BrokerConfig } from '../config.ts'
-import { dataDir, repoAllowed } from '../config.ts'
+import { dataDir, repoAllowed, resolveSecret } from '../config.ts'
 import { fileLogger } from '../log.ts'
 import { connectionFor, PROTOCOL, rpc, socketPath, VERSION, WatchSpec, type BrokerStatus } from '../protocol.ts'
 import { ensureDir, readConfig } from '../state.ts'
@@ -40,6 +40,20 @@ export async function runBroker(): Promise<void> {
     return { portChanged }
   }
   reloadConfig()
+
+  // The setting may be a keychain:/file: reference; resolve it per use (cached briefly), and treat failure as "no secret".
+  let secretError = ''
+  function secretNow(): string {
+    try {
+      const s = resolveSecret(config.secret)
+      secretError = ''
+      return s
+    } catch (err) {
+      if (secretError !== (err as Error).message) log.error({ err }, 'webhook secret unavailable: every webhook will be rejected')
+      secretError = (err as Error).message
+      return ''
+    }
+  }
   if (!config!) {
     log.error('no config.json in the data dir; a session must start the broker')
     process.exit(1)
@@ -65,7 +79,7 @@ export async function runBroker(): Promise<void> {
 
   async function startHttp() {
     const app = createApp({
-      secret: () => config.secret,
+      secret: () => secretNow(),
       onEvent: e => router.handle(e),
       isDuplicate: id => router.isDuplicate(id),
       health: () => ({ version: VERSION, sessions: router.sessions.size }),
@@ -155,6 +169,7 @@ export async function runBroker(): Promise<void> {
 
     conn.onRequest(rpc.status, (): BrokerStatus => ({
       broker: { pid: process.pid, version: VERSION, listening: !httpError, error: httpError ?? null, port: config.port, publicUrl: config.publicUrl || null },
+      configured: { webhookSecret: Boolean(secretNow()), trustedAuthors: config.trustedAuthors.length > 0 },
       allowedRepos: config.allowedRepos,
       sessions: [...router.sessions.values()].map(s => ({ cwd: s.info?.cwd, repos: s.info?.repos, watches: s.watches.size, you: s.id === session.id })),
       standingWatches: router.standing.map(w => ({ id: w.id, repo: w.repo, note: w.note })),

@@ -7,14 +7,15 @@ const require = __cjsCreateRequire(import.meta.url)
 const __filename = __cjsFileURLToPath(import.meta.url)
 const __dirname = __cjsDirname(__filename)
 import require$$0$5, { once, EventEmitter } from 'node:events';
-import require$$1$1, { createReadStream, createWriteStream, mkdirSync, existsSync, readFileSync, writeFileSync, unlinkSync, openSync } from 'node:fs';
+import require$$1$1, { readFileSync, createReadStream, createWriteStream, mkdirSync, existsSync, writeFileSync, unlinkSync, openSync } from 'node:fs';
 import { createServer as createServer$1, connect } from 'node:net';
 import require$$3$2, { join, isAbsolute, dirname, basename, sep as sep$1 } from 'node:path';
 import { setTimeout as setTimeout$1 } from 'node:timers/promises';
 import { createServer, ServerResponse, STATUS_CODES } from 'node:http';
 import { Http2ServerRequest, constants as constants$2 } from 'node:http2';
 import { Readable, Writable } from 'node:stream';
-import require$$0$6, { homedir, tmpdir } from 'node:os';
+import { execFileSync, exec, spawnSync, spawn } from 'node:child_process';
+import require$$0$6, { homedir, platform, tmpdir } from 'node:os';
 import require$$0$1, { TextDecoder as TextDecoder$1 } from 'node:util';
 import require$$0$4, { channel, tracingChannel } from 'node:diagnostics_channel';
 import require$$0$2 from 'fs';
@@ -27,7 +28,6 @@ import require$$0$3 from 'module';
 import require$$4$1 from 'node:url';
 import require$$4 from 'url';
 import require$$7 from 'buffer';
-import { exec, spawnSync, spawn } from 'node:child_process';
 import { stat, access, rename, mkdir, unlink, open as open$1, symlink } from 'node:fs/promises';
 import { createGzip } from 'node:zlib';
 import require$$1$3, { createHash, createHmac, timingSafeEqual } from 'node:crypto';
@@ -9037,6 +9037,32 @@ function dataDir(env = process.env) {
 function repoAllowed(allowed, repo) {
   const r = repo.toLowerCase();
   return allowed.some((p) => p.endsWith("/*") ? r.startsWith(p.slice(0, -1)) : r === p);
+}
+const REF = /^(keychain|file):(.+)$/s;
+const KEYCHAIN_NAME = /^[A-Za-z0-9][\w.@:-]*$/;
+const CACHE_MS = 6e4;
+const cache = /* @__PURE__ */ new Map();
+const run = (cmd, args) => execFileSync(cmd, args, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], timeout: 1e4 });
+function resolveSecret(setting, exec = run, os = platform()) {
+  const m = REF.exec(setting);
+  if (!m) return setting;
+  const hit = cache.get(setting);
+  if (hit && Date.now() - hit.at < CACHE_MS) return hit.value;
+  const [, kind, target] = m;
+  let value;
+  try {
+    if (kind === "file") value = readFileSync(target.replace(/^~(?=\/|$)/, homedir()), "utf8");
+    else if (!KEYCHAIN_NAME.test(target)) throw new Error("bad keychain item name");
+    else if (os === "darwin") value = exec("security", ["find-generic-password", "-s", target, "-w"]);
+    else if (os === "linux") value = exec("secret-tool", ["lookup", "service", target]);
+    else throw new Error(`keychain: references aren't supported on ${os}; use file:<path>`);
+  } catch (err) {
+    throw new Error(`couldn't read the webhook secret from ${kind}:${kind === "file" ? target : target.slice(0, 64)}: ${err.message.split("\n")[0]}`);
+  }
+  value = value.trim();
+  if (!value) throw new Error(`the webhook secret at ${kind}:${target} is empty`);
+  cache.set(setting, { value, at: Date.now() });
+  return value;
 }
 
 var pino = {exports: {}};
@@ -19420,7 +19446,7 @@ function requireMain () {
 
 var mainExports = requireMain();
 
-const version="0.3.0";const pkg = {version:version};
+const version="0.3.1";const pkg = {version:version};
 
 const SUPPORTED_EVENTS = [
   "workflow_run",
@@ -24242,6 +24268,18 @@ async function runBroker() {
     return { portChanged };
   }
   reloadConfig();
+  let secretError = "";
+  function secretNow() {
+    try {
+      const s = resolveSecret(config.secret);
+      secretError = "";
+      return s;
+    } catch (err) {
+      if (secretError !== err.message) log.error({ err }, "webhook secret unavailable: every webhook will be rejected");
+      secretError = err.message;
+      return "";
+    }
+  }
   if (!config) {
     log.error("no config.json in the data dir; a session must start the broker");
     process.exit(1);
@@ -24261,7 +24299,7 @@ async function runBroker() {
   process.on("SIGINT", () => shutdown("SIGINT"));
   async function startHttp() {
     const app = createApp({
-      secret: () => config.secret,
+      secret: () => secretNow(),
       onEvent: (e) => router.handle(e),
       isDuplicate: (id) => router.isDuplicate(id),
       health: () => ({ version: VERSION$6, sessions: router.sessions.size })
@@ -24339,6 +24377,7 @@ async function runBroker() {
     conn.onRequest(rpc.unwatch, ({ id }) => ({ removed: session.watches.delete(id) }));
     conn.onRequest(rpc.status, () => ({
       broker: { pid: process.pid, version: VERSION$6, listening: !httpError, error: httpError ?? null, port: config.port, publicUrl: config.publicUrl || null },
+      configured: { webhookSecret: Boolean(secretNow()), trustedAuthors: config.trustedAuthors.length > 0 },
       allowedRepos: config.allowedRepos,
       sessions: [...router.sessions.values()].map((s) => ({ cwd: s.info?.cwd, repos: s.info?.repos, watches: s.watches.size, you: s.id === session.id })),
       standingWatches: router.standing.map((w) => ({ id: w.id, repo: w.repo, note: w.note })),
@@ -45444,7 +45483,7 @@ ${h.content}`).join("\n\n") : "no matching events in the buffer");
     },
     safe(async ({ repo }) => {
       if (!repoAllowed(config.allowedRepos, repo)) return text(`${repo} is not in the allowed repos`, true);
-      return text(await ensureWebhook({ repo: repo.toLowerCase(), publicUrl: config.publicUrl, secret: config.secret }));
+      return text(await ensureWebhook({ repo: repo.toLowerCase(), publicUrl: config.publicUrl, secret: resolveSecret(config.secret) }));
     })
   );
   broker.on("event", (e) => {

@@ -41,16 +41,28 @@ This repo is its own plugin marketplace (`abbottships`).
    /plugin marketplace add abbottships/claude-code-github-event-bridge
    /plugin install github-event-bridge@abbottships
    ```
-2. **Fill in the settings Claude Code asks for when you enable the plugin** (you can change them later in `/config`):
+2. **Fill in the settings Claude Code asks for when you enable the plugin** (change them later via `/plugin` → the plugin → **Configure options**, or `claude plugin configure github-event-bridge@abbottships`; these are not in `/config`):
 
    | Setting | What to enter |
    |---|---|
-   | Webhook secret | Output of `openssl rand -hex 32`. Stored in your OS keychain. |
+   | Webhook secret | Output of `openssl rand -hex 32`, or better a reference such as `keychain:gh-events-secret` (see below). |
    | Allowed repos | e.g. `you/*,your-org/api` |
    | Tunnel URL | e.g. `https://gh-hooks.example.com` |
    | Trusted authors | Your login and your teammates' |
    | Ignored senders | Your agent's bot login, if it has one |
    | Port | Default 8788 |
+
+   **Where the values live.** If Claude Code stores them in `~/.claude/settings.json`, they are under `pluginConfigs["github-event-bridge@abbottships"].mcpServers["gh-events"]`, keyed by `public_url`, `allowed_repos`, `trusted_authors`, `ignore_senders`, `port` and `webhook_secret`. A literal `webhook_secret` kept there is plaintext, readable by anything that can read that file.
+
+   **Keep the secret out of plaintext.** Set the Webhook secret to a reference instead of the value, and the plugin resolves it at runtime (and writes only the reference to its own `config.json`):
+
+   | Reference | Where the secret lives | Store it with |
+   |---|---|---|
+   | `keychain:gh-events-secret` | macOS Keychain | `security add-generic-password -a "$USER" -s gh-events-secret -w "$(openssl rand -hex 32)"` |
+   | `keychain:gh-events-secret` | Linux libsecret | `openssl rand -hex 32 \| secret-tool store --label=gh-events service gh-events-secret` |
+   | `file:~/.gh-events-secret` | a file (any OS) | `openssl rand -hex 32 > ~/.gh-events-secret && chmod 600 ~/.gh-events-secret` |
+
+   On macOS, choose **Always Allow** at the first Keychain prompt. There's no `keychain:` support on Windows; use `file:`. Rotating the stored secret is picked up within about a minute.
 
 3. **Start Claude Code with the channel enabled.** During the research preview, custom channels need the development flag:
    ```
@@ -84,7 +96,7 @@ URL: https://github.com/acme/widgets/actions/runs/1
 - **Network exposure.** The broker binds to `127.0.0.1` only. Webhooks are authenticated with HMAC-SHA256 checked in constant time. Requests carrying an `Origin` header are refused, which blocks web pages on your machine. Expose only `/github` through the tunnel.
 - **Local connections.** The IPC socket lives in the plugin data dir (`0700` on Unix) or in the per-user named-pipe namespace (Windows).
 - **What Claude sees.** Events from repos outside the allowlist are dropped. Free text (PR titles, reviews, comments) reaches Claude only from trusted authors, fenced in `<untrusted>`, and is treated as data. From anyone else, Claude gets the structured fields and a URL.
-- **Data on disk.** The newest session's settings, including the secret, are written to `config.json` (mode `0600`) in the plugin data dir so the broker can read them. If that's not acceptable on your machine, don't use this design.
+- **Data on disk.** The newest session's settings are written to `config.json` (mode `0600`) in the plugin data dir so the broker can read them. If the webhook secret is a literal value, it is written there too; with a `keychain:` or `file:` reference only the reference is.
 
 ## Developing
 

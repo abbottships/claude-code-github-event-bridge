@@ -3,7 +3,10 @@ import { createHmac } from 'node:crypto'
 import examples from '@octokit/webhooks-examples' with { type: 'json' }
 import { Webhooks } from '@octokit/webhooks'
 import { describe, expect, test } from 'vitest'
-import { configFromEnv, repoAllowed } from '../src/config.ts'
+import { writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { configFromEnv, repoAllowed, resolveSecret } from '../src/config.ts'
 import { normalize, render, SUPPORTED_EVENTS, type SupportedEvent } from '../src/events.ts'
 import { reposFromRemotes } from '../src/watches.ts'
 
@@ -20,6 +23,19 @@ describe.each([...SUPPORTED_EVENTS])('%s examples', event => {
     const out = render(e, 'note')
     expect(out.startsWith(`[${e.repo}] `)).toBe(true)
     expect(out).not.toContain('undefined')
+  })
+})
+
+// A failing run must be inspectable straight from the message: the run's own URL and the real head SHA.
+describe.each(['workflow_run', 'check_run'] as const)('%s links to the run and the real commit', event => {
+  const set = (examples as unknown as Example[]).find(e => e.name === event)
+  test.each((set?.examples ?? []).map((p, i) => [i, p.action ?? 'no action', p] as const))('example %i (%s)', (_i, _a, payload) => {
+    const p = payload as unknown as { workflow_run?: { html_url: string; head_sha: string }; check_run?: { html_url: string | null; head_sha: string } }
+    const run = (p.workflow_run ?? p.check_run)!
+    const out = render(normalize(event, payload as never))
+    expect(run.head_sha).toMatch(/^[0-9a-f]{40}$/)
+    expect(out).toContain(`SHA: ${run.head_sha.slice(0, 12)}`)
+    if (run.html_url) expect(out).toContain(`URL: ${run.html_url}`)
   })
 })
 
@@ -54,4 +70,23 @@ test('settings from env: lists, defaults, empty values from unset userConfig', (
   expect(c).toMatchObject({ allowedRepos: ['acme/*', 'me/one'], port: 8788, publicUrl: 'https://x.test', trustedAuthors: [], idleMinutes: 240 })
   expect(repoAllowed(c.allowedRepos, 'ACME/widgets')).toBe(true)
   expect(repoAllowed(c.allowedRepos, 'me/two')).toBe(false)
+})
+
+test('secret references: literal, file:, keychain: per platform, and errors that never echo values', () => {
+  expect(resolveSecret('plain-secret')).toBe('plain-secret')
+  const f = join(tmpdir(), `gh-events-secret-${process.pid}`)
+  writeFileSync(f, 'from-file\n')
+  expect(resolveSecret(`file:${f}`)).toBe('from-file')
+
+  const calls: string[][] = []
+  const exec = (cmd: string, args: string[]) => (calls.push([cmd, ...args]), 'from-keychain\n')
+  expect(resolveSecret('keychain:gh-test-mac', exec, 'darwin')).toBe('from-keychain')
+  expect(resolveSecret('keychain:gh-test-linux', exec, 'linux')).toBe('from-keychain')
+  expect(calls).toEqual([
+    ['security', 'find-generic-password', '-s', 'gh-test-mac', '-w'],
+    ['secret-tool', 'lookup', 'service', 'gh-test-linux'],
+  ])
+  expect(() => resolveSecret('keychain:x', exec, 'win32')).toThrow(/file:<path>/)
+  expect(() => resolveSecret('keychain:-w', exec, 'darwin')).toThrow(/bad keychain item name/)
+  expect(() => resolveSecret('file:/nonexistent/gh-secret')).toThrow(/couldn't read the webhook secret/)
 })

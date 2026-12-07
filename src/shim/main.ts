@@ -4,7 +4,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js'
 import { z } from 'zod'
-import { configFromEnv, dataDir, repoAllowed } from '../config.ts'
+import { configFromEnv, dataDir, repoAllowed, resolveSecret } from '../config.ts'
 import { SUPPORTED_EVENTS } from '../events.ts'
 import { ensureWebhook } from '../github-api.ts'
 import { stderrLogger } from '../log.ts'
@@ -139,7 +139,7 @@ export async function runShim(): Promise<void> {
     },
     safe(async ({ repo }) => {
       if (!repoAllowed(config.allowedRepos, repo)) return text(`${repo} is not in the allowed repos`, true)
-      return text(await ensureWebhook({ repo: repo.toLowerCase(), publicUrl: config.publicUrl, secret: config.secret }))
+      return text(await ensureWebhook({ repo: repo.toLowerCase(), publicUrl: config.publicUrl, secret: resolveSecret(config.secret) }))
     }),
   )
 
