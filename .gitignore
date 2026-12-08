@@ -157,8 +157,7 @@ vite.config.ts.timestamp-*
 .nx/migrate-runs
 
 # --- github-event-bridge ---
-# The bundled plugin code IS committed: Claude Code plugins have no install/build step.
-!plugin/dist/
+# plugin/dist is a build output (ignored via `dist` above). CI builds it and publishes it on the `release` branch.
 # Never commit secrets or local runtime state
 *.pem
 *.key

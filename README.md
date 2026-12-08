@@ -34,11 +34,11 @@ GitHub ──HTTPS──▶ your tunnel (e.g. cloudflared) ──▶ 127.0.0.1:8
 
 You need Claude Code with channels (v2.1.80 or later) and Node 22.18 or later on your PATH.
 
-This repo is its own plugin marketplace (`abbottships`).
+This repo is its own plugin marketplace (`abbottships`). Install from the **`release`** branch, which CI builds and versions on every change to `main`. `main` itself holds only source, so adding the marketplace without `#release` gives you a plugin with no code in it.
 
 1. **Add the marketplace and install the plugin:**
    ```
-   /plugin marketplace add abbottships/claude-code-github-event-bridge
+   /plugin marketplace add abbottships/claude-code-github-event-bridge#release
    /plugin install github-event-bridge@abbottships
    ```
 2. **Fill in the settings Claude Code asks for when you enable the plugin** (change them later via `/plugin` → the plugin → **Configure options**, or `claude plugin configure github-event-bridge@abbottships`; these are not in `/config`):
@@ -100,7 +100,7 @@ URL: https://github.com/acme/widgets/actions/runs/1
 
 ## Developing
 
-The source is TypeScript in `src/`. Rollup bundles it, with only the parts of each dependency it actually uses, into one file: `plugin/dist/gh-events.mjs`. That file is committed, because plugins have no build step and nothing is installed when users add the plugin. Node's type stripping also runs the source directly, so development and tests need no build.
+The source is TypeScript in `src/`. Rollup bundles it, with only the parts of each dependency it actually uses, into one file: `plugin/dist/gh-events.mjs`. That file is a build output and is not committed; CI builds it and publishes it (see Releasing). Node's type stripping also runs the source directly, so development and tests need no build.
 
 You need Node 22.18 or later.
 
@@ -135,7 +135,7 @@ claude plugin validate ./plugin && claude plugin validate .
   - idle exit, and reporting a foreign process holding the port;
   - standing watches by repo, the catch-up buffer, untrusted-text gating, tool input validation;
   - an older broker handing over to a newer plugin version.
-- **CI** runs all of it on Ubuntu, macOS and Windows, against both the source and the bundle, and fails if the committed bundle is stale.
+- **CI** builds the bundle once on Linux, then runs all of it on Ubuntu, macOS and Windows against both the source and that exact bundle.
 
 **Trying it in Claude Code locally.**
 1. Run `npm run build`, then `/plugin marketplace add /path/to/claude-code-github-event-bridge`. A local-path marketplace loads in place, so rebuild and restart the session to pick up changes.
@@ -149,14 +149,14 @@ claude plugin validate ./plugin && claude plugin validate .
 
 ## Releasing
 
-Releases go out by pushing to `main`. Users get them through `/plugin marketplace update abbottships`, or automatically if they've turned on auto-update.
+Releases are automatic. Nobody bumps a version or commits a build.
 
-Because `plugin.json` sets `version`, Claude Code keeps users on that version until it changes. So for each release:
+- **Every push to `main`** that changes something users run (`src/`, `plugin/`, `.claude-plugin/`, `package*.json`, the build config) is built once, stamped with a version, tested on all three OSes, validated with `claude plugin validate`, and published.
+- **The version** is `<major>.<minor>.<run number>`: major and minor come from `package.json` (the release line; change them by hand only for a deliberate new line), and CI supplies the patch, which only ever rises. The broker compares versions as semver when a newer plugin takes over from an older one, so it must rise.
+- **Publishing** (`scripts/publish-release.sh`) commits `main`'s marketplace and plugin plus the built `plugin/dist` to the **`release`** branch, tags it `vX.Y.Z`, and attaches the bundle to a GitHub Release. It never moves the branch backwards if runs finish out of order.
+- **Users** get a release through `/plugin marketplace update abbottships`, or automatically with auto-update on. To pin a version, add the marketplace as `...#vX.Y.Z`.
 
-1. Bump `version` in both `package.json` and `plugin/.claude-plugin/plugin.json`. A test fails if they differ.
-2. Run `npm run build` and commit `plugin/dist`. CI fails if the bundle is stale.
-
-When the new version starts, it takes over any running older broker on its own.
+The same published artifact serves other hosts: the GitHub Release's `gh-events.mjs` is a plain stdio MCP server (`node gh-events.mjs`) with no Claude Code dependency in how it is built or versioned. Event delivery into a session is still Claude Code's `claude/channel` notification today; other delivery mechanisms are future work.
 
 ## Repo layout
 
