@@ -1,7 +1,6 @@
 {
   "name": "github-event-bridge",
   "displayName": "GitHub Event Bridge",
-  "version": "0.3.3",
   "description": "Push GitHub webhook events (CI results, reviews, comments) into your Claude Code sessions through a local tunnel, routed to the sessions that asked for them.",
   "author": {
     "name": "abbottships",

@@ -246,9 +246,10 @@ describe.skipIf(!existsSync(DIST))('upgrades (bundled plugin)', () => {
   })
 })
 
-test('plugin.json and package.json versions match', () => {
-  const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
+// CI stamps the release version into plugin.json (and package.json); in source plugin.json has none,
+// so there is nothing to bump by hand. If one is present it must be a real semver.
+test('plugin.json carries no hand-maintained version', () => {
   const plugin = JSON.parse(readFileSync(new URL('../plugin/.claude-plugin/plugin.json', import.meta.url), 'utf8'))
-  expect(plugin.version).toBe(pkg.version)
+  expect(plugin.version === undefined || /^\d+\.\d+\.\d+$/.test(plugin.version)).toBe(true)
 })
 

@@ -1,6 +1,7 @@
 // Bundles src/main.ts and only the parts of its npm dependencies it actually
 // uses into one file, plugin/dist/gh-events.mjs. Node built-ins stay external.
-// The output is committed: Claude Code plugins have no build step.
+// The output is not committed. CI builds it and publishes it on the `release` branch,
+// because Claude Code plugins have no build step.
 import { builtinModules } from 'node:module'
 import commonjs from '@rollup/plugin-commonjs'
 import json from '@rollup/plugin-json'
