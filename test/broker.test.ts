@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { once } from 'node:events'
 import { join } from 'node:path'
@@ -71,6 +71,40 @@ describe('secret references', () => {
 })
 
 describe('resilience', () => {
+  test('a broker whose data dir was wiped (reinstall) stands down, and the session gets a fresh one', async () => {
+    env = new Env()
+    await env.session()
+    const orphan = env.brokerPid()!
+    rmSync(join(env.dir, 'broker.pid')) // what a reinstall's data-dir cleanup looks like to the broker
+    await until(() => !alive(orphan), 10_000, 'orphaned broker to exit')
+    await until(async () => (await env.health()) !== null && env.brokerPid() !== orphan, 15_000, 'a fresh broker to take over')
+  })
+
+  // Windows has no socket file to delete: the broker listens on a named pipe, so this scenario can't arise there.
+  test.skipIf(process.platform === 'win32')('an unreachable old broker still holding the port is replaced by the new one', async () => {
+    env = new Env()
+    await env.session()
+    const old = env.brokerPid()!
+    rmSync(join(env.dir, 'broker.sock')) // the old broker is alive and has the port, but nobody can reach it
+    const b = await env.session() // its broker can't get the port or reach the old one, so it starts degraded
+    await until(() => !alive(old), 15_000, 'old broker to stand down')
+    await until(async () => (await b.status()).broker.listening === true, 15_000, 'new broker to get the port')
+    expect(env.brokerPid()).not.toBe(old)
+    expect(await env.health()).not.toBeNull()
+  })
+
+  test('a broker that could not get the webhook port keeps trying and recovers when it frees up', async () => {
+    env = new Env()
+    const blocker = createServer((_req, res) => res.end('x'))
+    blocker.listen(env.port, '127.0.0.1')
+    await once(blocker, 'listening')
+    const a = await env.session()
+    expect((await a.status()).broker.listening).toBe(false)
+    await new Promise(r => blocker.close(r))
+    await until(async () => (await a.status()).broker.listening === true, 10_000, 'broker to get the port')
+    expect(await env.health()).not.toBeNull()
+  })
+
   test('broker killed with SIGKILL: sessions restart it and re-register their watches', async () => {
     env = new Env()
     const a = await env.session()

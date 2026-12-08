@@ -1,6 +1,6 @@
 {
   "name": "claude-code-github-event-bridge",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "private": true,
   "type": "module",
   "description": "Claude Code channel plugin: GitHub webhooks via a local tunnel, routed to the sessions that asked for them",

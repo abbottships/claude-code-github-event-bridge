@@ -19446,7 +19446,7 @@ function requireMain () {
 
 var mainExports = requireMain();
 
-const version="0.3.2";const pkg = {version:version};
+const version="0.3.3";const pkg = {version:version};
 
 const SUPPORTED_EVENTS = [
   "workflow_run",
@@ -24250,6 +24250,8 @@ class Router {
   }
 }
 
+const OWNER_CHECK_MS = 3e3;
+const HTTP_RETRY_MS = 2e3;
 async function runBroker() {
   const DIR = dataDir();
   ensureDir(DIR);
@@ -24295,6 +24297,10 @@ async function runBroker() {
   writeFileSync(PID_FILE, String(process.pid));
   log.info({ version: VERSION$6, port: config.port, http: httpError ?? "up", ipc: SOCK }, "broker started");
   armIdleTimer();
+  setInterval(() => {
+    if (!ownsDataDir()) shutdown("another broker owns the data dir, or it was removed", true);
+  }, OWNER_CHECK_MS).unref();
+  if (httpError) retryHttp();
   process.on("SIGTERM", () => shutdown("SIGTERM"));
   process.on("SIGINT", () => shutdown("SIGINT"));
   async function startHttp() {
@@ -24306,8 +24312,7 @@ async function runBroker() {
     });
     http = createAdaptorServer({ fetch: app.fetch });
     try {
-      http.listen(config.port, "127.0.0.1");
-      await once(http, "listening");
+      await listenHttp();
     } catch (err) {
       const code = err.code;
       if (code === "EADDRINUSE") {
@@ -24321,6 +24326,31 @@ async function runBroker() {
       }
       httpError = `port ${config.port} unavailable (${code ?? err.message})`;
       log.error(httpError);
+    }
+  }
+  async function listenHttp() {
+    http.listen(config.port, "127.0.0.1");
+    await once(http, "listening");
+    httpError = void 0;
+  }
+  function retryHttp() {
+    const timer = setInterval(() => {
+      listenHttp().then(
+        () => {
+          clearInterval(timer);
+          log.info({ port: config.port }, "got the webhook port after retrying");
+        },
+        () => {
+        }
+        // still taken; try again next time
+      );
+    }, HTTP_RETRY_MS);
+  }
+  function ownsDataDir() {
+    try {
+      return readFileSync(PID_FILE, "utf8") === String(process.pid);
+    } catch {
+      return false;
     }
   }
   async function startIpc() {
@@ -24400,7 +24430,7 @@ async function runBroker() {
     if (router.sessions.size === 0 && config.idleMinutes > 0)
       idleTimer = setTimeout(() => shutdown(`idle for ${config.idleMinutes} min with no sessions`), config.idleMinutes * 6e4);
   }
-  function shutdown(reason) {
+  function shutdown(reason, standDown = false) {
     log.info({ reason }, "shutting down");
     const step = (what, fn) => {
       try {
@@ -24409,10 +24439,10 @@ async function runBroker() {
         log.warn({ err }, `shutdown: ${what} failed`);
       }
     };
-    step("close ipc", () => ipc?.close());
+    if (!standDown) step("close ipc", () => ipc?.close());
     step("close http", () => http?.close());
-    step("remove socket", () => process.platform !== "win32" && existsSync(SOCK) && unlinkSync(SOCK));
-    step("remove pid file", () => existsSync(PID_FILE) && readFileSync(PID_FILE, "utf8") === String(process.pid) && unlinkSync(PID_FILE));
+    if (!standDown) step("remove socket", () => process.platform !== "win32" && existsSync(SOCK) && unlinkSync(SOCK));
+    if (!standDown) step("remove pid file", () => existsSync(PID_FILE) && readFileSync(PID_FILE, "utf8") === String(process.pid) && unlinkSync(PID_FILE));
     step("flush log", () => log.flush());
     setTimeout(() => process.exit(0), 50);
   }
