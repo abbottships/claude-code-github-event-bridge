@@ -4,14 +4,16 @@ import { LRUCache } from 'lru-cache'
 import type { EmitterWebhookEvent } from '@octokit/webhooks'
 import { repoAllowed, type BrokerConfig } from '../config.ts'
 import { channelMeta, normalize, render, type NormalizedEvent, type SupportedEvent } from '../events.ts'
-import type { EventPush, RecentQuery, SessionInfo, WatchSpec } from '../protocol.ts'
+import type { Delivery, EventPush, RecentQuery, SessionInfo, WatchSpec } from '../protocol.ts'
 import { matches } from '../watches.ts'
 
 export interface Session {
   id: number
   info?: SessionInfo
   watches: Map<string, WatchSpec>
-  push: (e: EventPush) => void
+  /** Deliver an event to the session; returns the path used (its monitor if paired, else the channel). */
+  push: (e: Omit<EventPush, 'via'>) => Delivery
+  delivery: () => Delivery
 }
 
 interface Buffered {
@@ -68,8 +70,8 @@ export class Router {
       for (const w of candidates) {
         if (!matches(w, e, now)) continue
         if (w.once) s.watches.delete(w.id)
-        s.push({ watchId: w.id, done: w.once, content: render(e, w.note), meta: channelMeta(e, w, delivery) })
-        delivered.push(`${s.id}:${w.id}`)
+        const via = s.push({ watchId: w.id, done: w.once, content: render(e, w.note), meta: channelMeta(e, w, delivery) })
+        delivered.push(`${s.id}:${w.id} via ${via}`)
       }
     }
     return delivered.length ? `delivered to ${delivered.join(', ')}` : 'buffered (no matching watch)'
