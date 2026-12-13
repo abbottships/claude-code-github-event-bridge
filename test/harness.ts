@@ -1,6 +1,6 @@
 // Fake Claude Code sessions (MCP clients over stdio) sharing a broker in a
 // throwaway data dir, plus a signed-webhook sender.
-import { execSync } from 'node:child_process'
+import { execSync, spawn, type ChildProcess } from 'node:child_process'
 import { createHmac, randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -24,6 +24,15 @@ export class Env {
   readonly dir = mkdtempSync(join(tmpdir(), 'ghe-'))
   readonly port = nextPort++
   readonly sessions: Session[] = []
+
+  readonly monitors: Monitor[] = []
+
+  /** A plugin monitor process, as Claude Code would start it for a session. */
+  async monitor(opts: { key?: string; entry?: string; format?: 'text' | 'json' } = {}) {
+    const m = new Monitor(this, opts)
+    this.monitors.push(m)
+    return m
+  }
 
   async session(opts: SessionOpts = {}) {
     const s = new Session(this, opts)
@@ -72,6 +81,7 @@ export class Env {
   }
 
   async close() {
+    for (const m of this.monitors) m.close()
     await Promise.all(this.sessions.map(s => s.close()))
     const pid = this.brokerPid()
     if (pid) {
@@ -169,6 +179,42 @@ export function alive(pid: number): boolean {
     return true
   } catch (err) {
     return (err as NodeJS.ErrnoException).code === 'EPERM'
+  }
+}
+
+export class Monitor {
+  readonly proc: ChildProcess
+  stdout = ''
+  stderr = ''
+
+  private readonly dir: string
+
+  constructor(env: Env, opts: { key?: string; entry?: string; format?: 'text' | 'json' }) {
+    this.dir = env.dir
+    this.proc = spawn(process.execPath, [opts.entry ?? defaultEntry(), 'monitor', '--data', env.dir, ...(opts.format ? ['--format', opts.format] : [])], {
+      env: { ...process.env, ...(opts.key ? { GH_EVENTS_SESSION_KEY: opts.key } : {}) },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    })
+    this.proc.stdout!.on('data', (b: Buffer) => void (this.stdout += b.toString()))
+    this.proc.stderr!.on('data', (b: Buffer) => {
+      this.stderr += b.toString()
+      if (process.env.DEBUG) process.stderr.write(b)
+    })
+  }
+
+  /** Whether this monitor has attached to the broker, from its log in the data dir. */
+  get attached() {
+    try {
+      return readFileSync(join(this.dir, 'monitor.log'), 'utf8')
+        .split('\n')
+        .some(l => l.includes('attached to broker') && l.includes(`"pid":${this.proc.pid}`))
+    } catch {
+      return false
+    }
+  }
+
+  close() {
+    this.proc.kill()
   }
 }
 

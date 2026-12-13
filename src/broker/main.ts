@@ -13,10 +13,11 @@ import { z } from 'zod'
 import type { BrokerConfig } from '../config.ts'
 import { dataDir, repoAllowed, resolveSecret } from '../config.ts'
 import { fileLogger } from '../log.ts'
-import { connectionFor, PROTOCOL, rpc, socketPath, VERSION, WatchSpec, type BrokerStatus } from '../protocol.ts'
+import { connectionFor, PROTOCOL, rpc, socketPath, VERSION, WatchSpec, type BrokerStatus, type EventPush, type MonitorHello, type MonitorWelcome, type SessionInfo } from '../protocol.ts'
 import { ensureDir, readConfig } from '../state.ts'
 import { createApp } from './http.ts'
 import { Router, type Session } from './router.ts'
+import { bestMatch, pairingRank, type Identity } from '../monitor/pairing.ts'
 
 const OWNER_CHECK_MS = 3000
 const HTTP_RETRY_MS = 2000
@@ -174,14 +175,83 @@ export async function runBroker(): Promise<void> {
   }
 
   // ------------------------------------------------------------------ sessions ----
+  // ---------------------------------------------------------------- monitors ----
+  // A plugin monitor is a second process in the same Claude Code session. It prints events to
+  // stdout, which Claude Code delivers to Claude without the channels flag. It is paired with the
+  // session's MCP server by their shared ancestry (or an explicit key), whichever connects first.
+  interface MonitorEntry {
+    id: number
+    hello: MonitorHello
+    send: (e: EventPush) => void
+    session?: Session
+  }
+  const monitors = new Map<number, MonitorEntry>()
+  const pairedMonitor = new Map<number, MonitorEntry>() // session id → monitor
+  const identityOf = (info: SessionInfo): Identity => ({ key: info.key, ancestors: info.ancestors })
+
+  function pair(session: Session, monitor: MonitorEntry) {
+    monitor.session = session
+    pairedMonitor.set(session.id, monitor)
+    log.info({ session: session.id, monitor: monitor.id, monitorPid: monitor.hello.pid, sessionPid: session.info?.pid }, 'monitor paired')
+  }
+  function unpair(session: Session) {
+    const m = pairedMonitor.get(session.id)
+    if (m) m.session = undefined
+    pairedMonitor.delete(session.id)
+  }
+  /** A session just said hello: adopt an unpaired monitor from the same Claude Code process, if any. */
+  function pairSession(session: Session) {
+    const free = [...monitors.values()].filter(m => !m.session)
+    const m = bestMatch(identityOf(session.info!), free.map(m => [m, m.hello] as [MonitorEntry, Identity]), (mon, sess) => pairingRank(sess, mon))
+    if (m) pair(session, m)
+  }
+  /** A monitor just attached: find its session, if that session is already connected. */
+  function pairMonitor(monitor: MonitorEntry) {
+    const free = [...router.sessions.values()].filter(s => s.info && !pairedMonitor.has(s.id))
+    const s = bestMatch(monitor.hello, free.map(s => [s, identityOf(s.info!)] as [Session, Identity]), (sess, mon) => pairingRank(sess, mon))
+    if (s) pair(s, monitor)
+    else log.info({ monitor: monitor.id, ancestors: monitor.hello.ancestors, key: monitor.hello.key }, 'monitor waiting for its session')
+  }
+
   function attachSession(sock: import('node:net').Socket) {
     const conn = connectionFor(sock)
-    const session: Session = { id: nextSessionId++, watches: new Map(), push: e => void conn.sendNotification(rpc.event, e) }
-    router.sessions.set(session.id, session)
-    armIdleTimer()
+    const session: Session = {
+      id: nextSessionId++,
+      watches: new Map(),
+      delivery: () => (pairedMonitor.has(session.id) ? 'monitor' : 'channel'),
+      push: e => {
+        const monitor = pairedMonitor.get(session.id)
+        const via = monitor ? 'monitor' : 'channel'
+        monitor?.send({ ...e, via })
+        // The shim always hears about it, to keep its watch list right; it emits on the channel only if via === 'channel'.
+        void conn.sendNotification(rpc.event, { ...e, via })
+        return via
+      },
+    }
+    let role: 'unknown' | 'session' | 'monitor' = 'unknown'
+
+    conn.onRequest(rpc.attachMonitor, (hello): MonitorWelcome => {
+      role = 'monitor'
+      const monitor: MonitorEntry = { id: session.id, hello, send: e => void conn.sendNotification(rpc.monitorEvent, e) }
+      monitors.set(monitor.id, monitor)
+      pairMonitor(monitor)
+      sock.once('close', () => {
+        monitors.delete(monitor.id)
+        if (monitor.session) {
+          pairedMonitor.delete(monitor.session.id)
+          log.info({ session: monitor.session.id, monitor: monitor.id }, 'monitor left; session falls back to the channel')
+        }
+      })
+      const s = monitor.session?.info
+      return s ? { pairedWith: { pid: s.pid, cwd: s.cwd } } : {}
+    })
 
     conn.onRequest(rpc.hello, hello => {
+      role = 'session'
       session.info = hello.session
+      router.sessions.set(session.id, session)
+      armIdleTimer()
+      pairSession(session)
       // A newer plugin version is connecting: step aside so it can start its own broker.
       if (hello.protocol !== PROTOCOL || gt(hello.version, VERSION)) {
         setImmediate(() => shutdown(`newer client ${hello.version} (protocol ${hello.protocol})`))
@@ -206,7 +276,7 @@ export async function runBroker(): Promise<void> {
       broker: { pid: process.pid, version: VERSION, listening: !httpError, error: httpError ?? null, port: config.port, publicUrl: config.publicUrl || null },
       configured: { webhookSecret: Boolean(secretNow()), trustedAuthors: config.trustedAuthors.length > 0 },
       allowedRepos: config.allowedRepos,
-      sessions: [...router.sessions.values()].map(s => ({ cwd: s.info?.cwd, repos: s.info?.repos, watches: s.watches.size, you: s.id === session.id })),
+      sessions: [...router.sessions.values()].map(s => ({ cwd: s.info?.cwd, repos: s.info?.repos, watches: s.watches.size, you: s.id === session.id, delivery: s.delivery() })),
       standingWatches: router.standing.map(w => ({ id: w.id, repo: w.repo, note: w.note })),
       bufferedEvents: router.bufferedCount,
       lastDelivery: router.lastDelivery,
@@ -218,6 +288,8 @@ export async function runBroker(): Promise<void> {
     sock.on('error', err => log.debug({ err, session: session.id }, 'session socket error'))
     sock.once('close', () => {
       conn.dispose()
+      if (role !== 'session') return
+      unpair(session) // its monitor stays attached and re-pairs if the MCP server restarts (e.g. /reload-plugins)
       router.sessions.delete(session.id)
       log.info({ session: session.id, left: router.sessions.size }, 'session left')
       armIdleTimer()

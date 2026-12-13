@@ -34,7 +34,28 @@ export interface SessionInfo {
   cwd: string
   repos: string[] // owner/name of the session's GitHub remotes, lowercased
   startedAt: number
+  /** Ancestor pids, nearest first; the first is normally the Claude Code process. Used to pair the session's monitor. */
+  ancestors: number[]
+  /** Explicit pairing key (GH_EVENTS_SESSION_KEY), for hosts and tests where the process tree can't be used. */
+  key?: string
 }
+
+/** A plugin monitor process asking to receive its session's events on stdout. */
+export interface MonitorHello {
+  protocol: number
+  version: string
+  pid: number
+  cwd: string
+  ancestors: number[]
+  key?: string
+}
+export interface MonitorWelcome {
+  /** The session it was paired with, if that session is already connected. Pairing can also happen later. */
+  pairedWith?: { pid: number; cwd: string }
+}
+
+/** How an event reached Claude: the plugin monitor (no flag needed) or the channel. */
+export type Delivery = 'monitor' | 'channel'
 
 export interface Hello {
   protocol: number
@@ -55,7 +76,7 @@ export interface BrokerStatus {
   /** Whether these are set, never their values, so setup can tell what is missing. */
   configured: { webhookSecret: boolean; trustedAuthors: boolean }
   allowedRepos: string[]
-  sessions: { cwd?: string; repos?: string[]; watches: number; you: boolean }[]
+  sessions: { cwd?: string; repos?: string[]; watches: number; you: boolean; delivery: Delivery }[]
   standingWatches: { id: string; repo: string; note: string }[]
   bufferedEvents: number
   lastDelivery: { at: string; event: string; repo: string; outcome: string } | null
@@ -71,6 +92,8 @@ export interface EventPush {
   done: boolean
   content: string
   meta: Record<string, string>
+  /** The session's shim always gets the event, to track watches; it only emits it on the channel when this is 'channel'. */
+  via: Delivery
 }
 
 export const rpc = {
@@ -80,6 +103,9 @@ export const rpc = {
   status: new RequestType0<BrokerStatus, void>('status'),
   recent: new RequestType<RecentQuery, { at: string; content: string }[], void>('recent'),
   event: new NotificationType<EventPush>('event'),
+  attachMonitor: new RequestType<MonitorHello, MonitorWelcome, void>('attachMonitor'),
+  /** Broker → monitor: an event for its session. */
+  monitorEvent: new NotificationType<EventPush>('monitorEvent'),
 }
 
 export function connectionFor(sock: Socket) {

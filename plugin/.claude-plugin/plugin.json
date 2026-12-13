@@ -14,7 +14,7 @@
     "webhooks",
     "ci",
     "channels",
-    "cloudflared"
+    "monitors"
   ],
   "network": {
     "hosts": [
@@ -84,5 +84,14 @@
         }
       }
     }
-  ]
+  ],
+  "experimental": {
+    "monitors": [
+      {
+        "name": "github-events",
+        "command": "node \"${CLAUDE_PLUGIN_ROOT}/dist/gh-events.mjs\" monitor --data \"${CLAUDE_PLUGIN_DATA}\"",
+        "description": "GitHub events this session asked to watch"
+      }
+    ]
+  }
 }

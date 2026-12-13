@@ -7,12 +7,14 @@ description: Set up or troubleshoot GitHub Event Bridge (gh-events), the GitHub-
 
 Work through these steps with the user. Check each step before moving on, and adapt commands to their OS (macOS, Linux or Windows).
 
-## 1. Check the plugin is running as a channel
+## 1. Check events can reach this session
 
 Call `list_github_watches`.
 
 - **Tool missing:** the plugin isn't enabled. Have the user run `/plugin` to enable it.
-- **Session not started as a channel:** events are only delivered when Claude Code was started with `claude --dangerously-load-development-channels plugin:github-event-bridge@abbottships`. Tell them to restart that way. Suggest an alias or a PowerShell function so they don't have to type it each time.
+- **`delivery` for this session** (the entry in `sessions` with `you: true`):
+  - **`monitor`:** good. The plugin's `github-events` monitor delivers events, and no flag is needed.
+  - **`channel`:** the monitor isn't running or wasn't paired with this session. Ask the user to check `/tasks` for the `github-events` monitor; if it's missing, restart the session. If it's running but still unpaired, events only reach Claude when the session was started with `claude --dangerously-load-development-channels plugin:github-event-bridge@abbottships`. Ask them to share the broker log (`broker.log` in the plugin data directory) lines that mention "monitor", which record why pairing failed.
 - **`broker.listening: false`:** another program holds the port. Show the error, and suggest changing the plugin's **Local port** setting (see "Changing the plugin's settings" below) or stopping the other program.
 - **`broker.publicUrl: null`:** the Tunnel URL isn't set (or the broker hasn't seen it yet). Set it (step 2), restart the session, and call `list_github_watches` again. The broker only picks up new settings when the next session connects, so the old broker, with the same `pid`, keeps reporting the old values until then.
 - **`configured.webhookSecret: false` or `configured.trustedAuthors: false`:** these are booleans only; the values are never shown. Fix what's missing in step 3.

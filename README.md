@@ -64,15 +64,17 @@ This repo is its own plugin marketplace (`abbottships`). Install from the **`rel
 
    On macOS, choose **Always Allow** at the first Keychain prompt. There's no `keychain:` support on Windows; use `file:`. Rotating the stored secret is picked up within about a minute.
 
-3. **Start Claude Code with the channel enabled.** During the research preview, custom channels need the development flag:
+3. **Restart Claude Code.** A plain `claude` is enough. The plugin's `github-events` monitor (an experimental Claude Code plugin feature) prints each event for Claude, and Claude Code delivers it as a notification, with no flag. Ask Claude to run `list_github_watches`: your session should show `"delivery": "monitor"`.
+
+   **Channel delivery (alternative).** If the monitor isn't running or can't be paired with the session, events fall back to the channel, which during the research preview needs the development flag:
    ```
    claude --dangerously-load-development-channels plugin:github-event-bridge@abbottships
    ```
-   Put that in an alias (bash/zsh) or a function (PowerShell).
+   Each event arrives one way only: through the monitor when it's paired, otherwise through the channel.
 
 4. **Set up the tunnel and repo webhooks.** Run `/github-event-bridge:setup` and Claude walks you through it. `examples/cloudflared-config.yml` has a tunnel config that exposes only `/github`.
 
-**Organisation accounts:** on a Team or Enterprise account, an admin must enable channels. An admin can also add the plugin to `allowedChannelPlugins`, which removes the need for the dev flag in that org.
+**Organisation accounts:** channel delivery on a Team or Enterprise account needs an admin to enable channels; an admin can also add the plugin to `allowedChannelPlugins`, which removes the need for the dev flag in that org. Monitor delivery needs neither.
 
 ## Using it
 
@@ -117,9 +119,10 @@ claude plugin validate ./plugin && claude plugin validate .
 
 | File | What it does |
 |---|---|
-| `src/main.ts` | Entry point: the session server by default, the broker with `broker` |
+| `src/main.ts` | Entry point: the session server by default, the broker with `broker`, the plugin monitor with `monitor` |
 | `src/shim/main.ts` | The channel MCP server (`McpServer`, zod tool schemas) |
 | `src/shim/broker-client.ts` | Connects to the broker or starts it, reconnects with `p-retry`, re-registers watches |
+| `src/monitor/main.ts`, `src/monitor/pairing.ts`, `src/process-tree.ts` | The plugin monitor: prints the session's events for Claude Code; pairing with its session by shared parent process (or `GH_EVENTS_SESSION_KEY`) |
 | `src/broker/main.ts` | Broker lifecycle: the port as lock, IPC server, idle exit, version handover |
 | `src/broker/http.ts` | Webhook endpoint: Hono, with `@octokit/webhooks` for signatures and typed events |
 | `src/broker/router.ts` | Which sessions get each event; dedupe and 24-hour buffer (`lru-cache`) |
@@ -139,7 +142,7 @@ claude plugin validate ./plugin && claude plugin validate .
 
 **Trying it in Claude Code locally.**
 1. Run `npm run build`, then `/plugin marketplace add /path/to/claude-code-github-event-bridge`. A local-path marketplace loads in place, so rebuild and restart the session to pick up changes.
-2. Start `claude --dangerously-load-development-channels plugin:github-event-bridge@abbottships`.
+2. Start `claude`. Add `--dangerously-load-development-channels plugin:github-event-bridge@abbottships` to test channel delivery instead of the monitor.
 3. Ask Claude to watch something, then send a fake event:
    ```bash
    GH_EVENTS_SECRET=... node scripts/send-test-event.ts you/repo 1 failure
@@ -170,6 +173,8 @@ The same published artifact serves other hosts: the GitHub Release's `gh-events.
 
 ## Limits
 
-- **Dev flag.** Custom channels need `--dangerously-load-development-channels` during the research preview, and only work in interactive sessions (not `-p` or the Agent SDK).
+- **Monitors are experimental.** The `experimental.monitors` manifest key may change. Monitors, like channels, only run in interactive sessions (not `-p` or the Agent SDK).
+- **Monitor pairing.** Claude Code gives its child processes no session ID, so the broker pairs a session's monitor with its MCP server by their shared parent, the Claude Code process. If that fails (say, a wrapper process sits in between), the session falls back to the channel rather than risk delivering to the wrong session. Setting `GH_EVENTS_SESSION_KEY` in the environment pairs them explicitly.
+- **Channels need the dev flag.** Custom channels need `--dangerously-load-development-channels` during the research preview.
 - **Events nobody is watching** are buffered for 24 hours, not delivered. If no broker is running at all (no session for over 4 hours), GitHub records failed deliveries, which you can resend from the repo's webhook settings. An always-on service mode (launchd, systemd, Windows service) would close that gap; it's not built yet.
 - **Watches end with their session.** Watches created by Claude disappear when the session ends; use standing watches for anything permanent.
