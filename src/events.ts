@@ -181,3 +181,64 @@ export function channelMeta(e: NormalizedEvent, watch: { id: string; once: boole
     delivery_id: delivery,
   }
 }
+
+/**
+ * The structured form of an event, as MCP Events delivers it in `data`. Every field is always
+ * present (strict clients such as OpenCode reject missing or extra properties), so its JSON
+ * Schema below can list them all as required.
+ */
+export interface EventData {
+  repo: string
+  event: SupportedEvent
+  action: string
+  prs: number[]
+  branch: string
+  sha: string
+  sender: string
+  conclusion: string
+  url: string
+  title: string
+  /** The same text Claude Code sessions see; third-party text is inside <untrusted> or withheld. */
+  summary: string
+  deliveryId: string
+}
+
+export function eventData(e: NormalizedEvent, deliveryId: string): EventData {
+  return {
+    repo: e.repo,
+    event: e.event,
+    action: e.action,
+    prs: e.prs,
+    branch: e.branch,
+    sha: e.sha,
+    sender: e.sender,
+    conclusion: e.conclusion,
+    url: e.url,
+    title: e.title,
+    summary: render(e),
+    deliveryId,
+  }
+}
+
+const str = (description: string) => ({ type: 'string', description })
+
+/** JSON Schema for EventData. */
+export const EVENT_DATA_SCHEMA = {
+  type: 'object',
+  properties: {
+    repo: str('owner/name, lowercased'),
+    event: { type: 'string', enum: [...SUPPORTED_EVENTS], description: 'GitHub webhook event name' },
+    action: str('payload action; the state for status events; pushed/forced/deleted for push'),
+    prs: { type: 'array', items: { type: 'integer' }, description: 'pull request numbers the event relates to' },
+    branch: str('head branch, or empty'),
+    sha: str('head commit SHA, or empty'),
+    sender: str('login of the GitHub user or app that caused the event'),
+    conclusion: str('CI conclusion, review state, or merged/open/closed; empty when not applicable'),
+    url: str('where to look on GitHub'),
+    title: str('one-line summary'),
+    summary: str('multi-line summary; text written by third parties is fenced in <untrusted> or withheld'),
+    deliveryId: str('X-GitHub-Delivery id'),
+  },
+  required: ['repo', 'event', 'action', 'prs', 'branch', 'sha', 'sender', 'conclusion', 'url', 'title', 'summary', 'deliveryId'],
+  additionalProperties: false,
+} as const

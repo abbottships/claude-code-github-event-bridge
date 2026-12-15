@@ -214,6 +214,12 @@ export async function runBroker(): Promise<void> {
 
     conn.onRequest(rpc.recent, q => router.recent(q))
 
+    conn.onRequest(rpc.replay, q => {
+      const spec = WatchSpec.parse(q.spec)
+      if (!repoAllowed(config.allowedRepos, spec.repo)) throw new Error(`${spec.repo} is not in the allowed repos`)
+      return router.replay({ ...q, spec })
+    })
+
     // The socket's 'close' always fires, including after a reset; the connection's onClose may not.
     sock.on('error', err => log.debug({ err, session: session.id }, 'session socket error'))
     sock.once('close', () => {

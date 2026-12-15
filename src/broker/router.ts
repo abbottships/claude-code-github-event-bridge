@@ -1,10 +1,11 @@
 // Who gets what: each session's own watches, plus standing watches for
 // sessions working in the matching repo. Everything allowed is buffered.
+import { randomUUID } from 'node:crypto'
 import { LRUCache } from 'lru-cache'
 import type { EmitterWebhookEvent } from '@octokit/webhooks'
 import { repoAllowed, type BrokerConfig } from '../config.ts'
-import { channelMeta, normalize, render, type NormalizedEvent, type SupportedEvent } from '../events.ts'
-import type { EventPush, RecentQuery, SessionInfo, WatchSpec } from '../protocol.ts'
+import { channelMeta, eventData, normalize, render, type NormalizedEvent, type SupportedEvent } from '../events.ts'
+import type { EventPush, RecentQuery, ReplayQuery, ReplayResult, SessionInfo, WatchSpec } from '../protocol.ts'
 import { matches } from '../watches.ts'
 
 export interface Session {
@@ -16,13 +17,18 @@ export interface Session {
 
 interface Buffered {
   at: number
+  seq: number
+  delivery: string
   event: NormalizedEvent
 }
 
 export class Router {
   readonly sessions = new Map<number, Session>()
   lastDelivery: { at: string; event: string; repo: string; outcome: string } | null = null
-  private readonly buffer = new LRUCache<string, Buffered>({ max: 1000, ttl: 24 * 60 * 60_000 })
+  private readonly buffer = new LRUCache<number, Buffered>({ max: 1000, ttl: 24 * 60 * 60_000 })
+  /** Identifies this broker's buffer; cursors from another broker can't be resumed. */
+  readonly epoch = randomUUID().slice(0, 8)
+  private seq = 0
   private readonly deliveries = new LRUCache<string, true>({ max: 5000 })
 
   readonly standing: readonly WatchSpec[]
@@ -60,7 +66,8 @@ export class Router {
       e.untrusted = { author: e.untrusted.author, text: '[text withheld: author not in trusted authors; open the URL to read it]' }
 
     const now = Date.now()
-    this.buffer.set(delivery || `${now}-${Math.random()}`, { at: now, event: e })
+    const seq = ++this.seq
+    this.buffer.set(seq, { at: now, seq, delivery, event: e })
 
     const delivered: string[] = []
     for (const s of this.sessions.values()) {
@@ -68,7 +75,7 @@ export class Router {
       for (const w of candidates) {
         if (!matches(w, e, now)) continue
         if (w.once) s.watches.delete(w.id)
-        s.push({ watchId: w.id, done: w.once, content: render(e, w.note), meta: channelMeta(e, w, delivery) })
+        s.push(this.toPush({ at: now, seq, delivery, event: e }, w))
         delivered.push(`${s.id}:${w.id}`)
       }
     }
@@ -83,6 +90,40 @@ export class Router {
       .sort((a, b) => a.at - b.at)
       .slice(-(q.limit ?? 20))
       .map(b => ({ at: new Date(b.at).toISOString(), content: render(b.event) }))
+  }
+
+  private toPush(b: Buffered, w: WatchSpec): EventPush {
+    return {
+      watchId: w.id,
+      done: w.once,
+      content: render(b.event, w.note),
+      meta: channelMeta(b.event, w, b.delivery),
+      seq: b.seq,
+      epoch: this.epoch,
+      receivedAt: new Date(b.at).toISOString(),
+      data: eventData(b.event, b.delivery),
+    }
+  }
+
+  replay(q: ReplayQuery): ReplayResult {
+    const buffered = [...this.buffer.values()].sort((a, b) => a.seq - b.seq)
+    const oldest = buffered[0]?.seq
+    let from = this.seq + 1 // default: nothing old, start from now
+    let truncated = false
+    if (q.after) {
+      const reachable = q.after.epoch === this.epoch && (oldest === undefined || q.after.seq >= oldest - 1)
+      if (reachable) from = q.after.seq + 1
+      else {
+        truncated = true
+        from = q.sinceMs !== undefined ? 0 : this.seq + 1 // replay what maxAge allows, else from now
+      }
+    }
+    const now = Date.now()
+    const spec = { ...q.spec, expiresAt: undefined }
+    const events = buffered
+      .filter(b => b.seq >= from && (q.sinceMs === undefined || b.at >= q.sinceMs) && matches(spec, b.event, now))
+      .map(b => this.toPush(b, spec))
+    return { epoch: this.epoch, latestSeq: this.seq, truncated, events }
   }
 
   get bufferedCount() {
