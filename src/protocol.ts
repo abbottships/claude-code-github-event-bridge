@@ -8,7 +8,7 @@ import { z } from 'zod'
 import { createMessageConnection, NotificationType, RequestType, RequestType0, SocketMessageReader, SocketMessageWriter } from 'vscode-jsonrpc/node'
 import pkg from '../package.json' with { type: 'json' }
 import { BrokerConfig } from './config.ts'
-import { SUPPORTED_EVENTS } from './events.ts'
+import { SUPPORTED_EVENTS, type EventData } from './events.ts'
 
 /** Bump when a method or message shape changes incompatibly. */
 export const PROTOCOL = 2
@@ -71,6 +71,28 @@ export interface EventPush {
   done: boolean
   content: string
   meta: Record<string, string>
+  /** Position in the broker's buffer: `seq` grows by one per buffered event; `epoch` changes when a new broker starts. */
+  seq: number
+  epoch: string
+  receivedAt: string
+  data: EventData
+}
+
+/** Buffered events matching a watch, after a position: how a resumed MCP Events stream replays what it missed. */
+export interface ReplayQuery {
+  spec: WatchSpec
+  /** Replay events after this position. Ignored (treated as a gap) if `epoch` isn't the broker's current one. */
+  after?: { epoch: string; seq: number }
+  /** Replay nothing received before this time (epoch ms). */
+  sinceMs?: number
+}
+export interface ReplayResult {
+  epoch: string
+  /** The newest position in the buffer, which a stream reports as its cursor when nothing is replayed. */
+  latestSeq: number
+  /** True when `after` couldn't be honoured (another broker, or the buffer no longer reaches back that far). */
+  truncated: boolean
+  events: EventPush[]
 }
 
 export const rpc = {
@@ -80,6 +102,7 @@ export const rpc = {
   status: new RequestType0<BrokerStatus, void>('status'),
   recent: new RequestType<RecentQuery, { at: string; content: string }[], void>('recent'),
   event: new NotificationType<EventPush>('event'),
+  replay: new RequestType<ReplayQuery, ReplayResult, void>('replay'),
 }
 
 export function connectionFor(sock: Socket) {

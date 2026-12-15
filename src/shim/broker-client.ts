@@ -10,7 +10,7 @@ import { join } from 'node:path'
 import pRetry from 'p-retry'
 import type { MessageConnection } from 'vscode-jsonrpc/node'
 import type { Logger } from 'pino'
-import { connectionFor, PROTOCOL, rpc, socketPath, VERSION, type EventPush, type RecentQuery, type SessionInfo, type Welcome, type WatchSpec } from '../protocol.ts'
+import { connectionFor, PROTOCOL, rpc, socketPath, VERSION, type EventPush, type RecentQuery, type ReplayQuery, type SessionInfo, type Welcome, type WatchSpec } from '../protocol.ts'
 import { readBroker } from '../state.ts'
 
 /** The script this process was started from (dist/gh-events.mjs, or src/main.ts in development). The broker is the same file run with `broker`. */
@@ -18,6 +18,8 @@ export const ENTRY = process.argv[1]!
 
 interface Events {
   event: [EventPush]
+  /** After every successful hello and watch re-registration, including reconnects to a new broker. */
+  connected: [Welcome]
 }
 
 export class BrokerClient extends EventEmitter<Events> {
@@ -66,6 +68,10 @@ export class BrokerClient extends EventEmitter<Events> {
 
   status() {
     return this.request(c => c.sendRequest(rpc.status))
+  }
+
+  replay(q: ReplayQuery) {
+    return this.request(c => c.sendRequest(rpc.replay, q))
   }
 
   recent(q: RecentQuery) {
@@ -165,5 +171,6 @@ export class BrokerClient extends EventEmitter<Events> {
     if (welcome.error) this.log.warn(welcome.error)
     this.prune()
     await Promise.all([...this.watches.values()].map(w => conn.sendRequest(rpc.watch, w).catch((err: unknown) => this.log.warn({ err, id: w.id }, 're-register failed'))))
+    this.emit('connected', welcome)
   }
 }
