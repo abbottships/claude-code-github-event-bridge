@@ -105,6 +105,7 @@ It shares the broker, webhooks, filters, trust rules and 24-hour buffer with Cla
 **What the server offers:** one event type, `github.event`, for push delivery.
 - **Arguments** use the same filter as `watch_github`: `repo` (required), `events`, `actions`, `pr`, `branch`, `sha` and `ignore_senders`.
 - **Each event's `data`** carries the repo, event, action, PRs, branch, SHA, sender, conclusion, URL, a title, and the same summary a Claude Code session gets. Third-party text in the summary is fenced in `<untrusted>`, or withheld.
+- **Heartbeats** keep the stream alive: OpenCode treats three silent intervals as a dead stream and reopens it. They never reach the model, which only sees real events. The default interval is 30s; a client can ask for 5–60s, and `GH_EVENTS_HEARTBEAT_MS` changes the default.
 - **Cursors** point into the broker's buffer, so a client that reconnects with its last cursor gets what it missed. If the broker restarted in between, the client gets the spec's `truncated` signal and delivery carries on.
 
 ## Security
@@ -158,7 +159,8 @@ claude plugin validate ./plugin && claude plugin validate .
   - heartbeats, cancellation, and the spec's error codes;
   - resuming from a cursor, a cursor from another broker, and a broker restart mid-stream;
   - a Claude Code session and an MCP Events client sharing one broker.
-- **CI** builds the bundle once on Linux, then runs all of it on Ubuntu, macOS and Windows against both the source and that exact bundle.
+- `test/opencode.e2e.test.ts` runs a real OpenCode against a scripted fake model (no API key): the model creates an event automation, a signed webhook wakes the idle session with the event, a non-matching event doesn't, and the stream survives several heartbeat intervals without the model being called. It is skipped unless `OPENCODE_BIN` points at an `opencode` binary (`npm i --prefix /tmp/oc @opencode/cli-linux-x64@2.4.4`).
+- **CI** builds the bundle once on Linux, then runs all of it on Ubuntu, macOS and Windows against both the source and that exact bundle, and runs the OpenCode test against the bundle on Linux.
 
 **Trying it in Claude Code locally.**
 1. Run `npm run build`, then `/plugin marketplace add /path/to/claude-code-github-event-bridge`. A local-path marketplace loads in place, so rebuild and restart the session to pick up changes.
