@@ -35,6 +35,15 @@ type Fields = Omit<NormalizedEvent, 'event' | 'repo' | 'sender' | 'action'> & { 
 
 const verb = (action: string, conclusion?: string | null) => `${action}${conclusion ? `: ${conclusion}` : ''}`
 
+/** "run #12 (attempt 2), event pull_request", leaving out whatever the payload lacks. */
+function runDetail(r: { run_number?: number | null; run_attempt?: number | null; event?: string | null }): string[] {
+  const parts = [
+    r.run_number != null ? `run #${r.run_number}${r.run_attempt != null ? ` (attempt ${r.run_attempt})` : ''}` : '',
+    r.event ? `event ${r.event}` : '',
+  ].filter(Boolean)
+  return parts.length ? [parts.join(', ')] : []
+}
+
 const normalizers: { [E in SupportedEvent]: (p: Payload<E>) => Fields } = {
   workflow_run: ({ action, workflow_run: r }) => ({
     prs: r.pull_requests.flatMap(pr => (pr ? [pr.number] : [])),
@@ -43,7 +52,7 @@ const normalizers: { [E in SupportedEvent]: (p: Payload<E>) => Fields } = {
     conclusion: r.conclusion ?? r.status ?? '',
     url: r.html_url,
     title: `Workflow "${r.name ?? 'unnamed'}" ${verb(action, r.conclusion)}`,
-    detail: [`run #${r.run_number} (attempt ${r.run_attempt}), event ${r.event}`],
+    detail: runDetail(r),
   }),
   check_suite: ({ action, check_suite: c, repository }) => ({
     prs: c.pull_requests.map(pr => pr.number),

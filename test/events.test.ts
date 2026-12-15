@@ -39,6 +39,16 @@ describe.each(['workflow_run', 'check_run'] as const)('%s links to the run and t
   })
 })
 
+// Relays and tests send trimmed payloads; a missing field is left out, never printed as "undefined".
+test('a sparse workflow_run renders without undefined', () => {
+  const run = { name: 'CI', head_branch: 'x', head_sha: 'a'.repeat(40), conclusion: 'failure', status: 'completed', html_url: 'https://e/1', pull_requests: [{ number: 5 }] }
+  const sparse = render(normalize('workflow_run', { action: 'completed', repository: { full_name: 'a/b' }, sender: { login: 'x' }, workflow_run: run } as never))
+  expect(sparse).not.toContain('undefined')
+  expect(sparse).not.toContain('run #')
+  const partial = render(normalize('workflow_run', { action: 'completed', repository: { full_name: 'a/b' }, sender: { login: 'x' }, workflow_run: { ...run, run_number: 7, event: 'push' } } as never))
+  expect(partial).toContain('run #7, event push')
+})
+
 test('untrusted text cannot close its own fence', () => {
   const e = normalize('issue_comment', {
     action: 'created', repository: { full_name: 'a/b' }, sender: { login: 'x' },

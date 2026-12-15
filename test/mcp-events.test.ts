@@ -105,6 +105,8 @@ describe('handshake and discovery', () => {
     expect(c.client.getProtocolEra()).toBe('modern')
     expect(c.client.getNegotiatedProtocolVersion()).toBe('2026-07-28')
     expect(c.client.getServerCapabilities()?.extensions?.['io.modelcontextprotocol/events']).toEqual({})
+    // Clients start watches from their own tooling, so the instructions carry a concrete example.
+    expect(c.client.getInstructions()).toContain('"events":["workflow_run"]')
   })
 
   test('events/list offers github.event for push, with schemas a strict validator accepts', async () => {

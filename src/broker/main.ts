@@ -92,7 +92,11 @@ export async function runBroker(): Promise<void> {
       secret: () => secretNow(),
       onEvent: e => router.handle(e),
       isDuplicate: id => router.isDuplicate(id),
-      health: () => ({ version: VERSION, sessions: router.sessions.size }),
+      health: () => ({
+        version: VERSION,
+        sessions: router.sessions.size,
+        watches: [...router.sessions.values()].reduce((n, s) => n + s.watches.size, 0),
+      }),
     })
     http = createAdaptorServer({ fetch: app.fetch }) as HttpServer
     try {

@@ -37,11 +37,11 @@ export class Env {
     return existsSync(p) ? Number(readFileSync(p, 'utf8')) : null
   }
 
-  async health(): Promise<{ sessions: number; version: string } | null> {
+  async health(): Promise<{ sessions: number; watches: number; version: string } | null> {
     try {
       // No keep-alive: a reused socket the server already dropped would read as "down".
       const r = await fetch(`http://127.0.0.1:${this.port}/health`, { headers: { connection: 'close' } })
-      return r.ok ? ((await r.json()) as { sessions: number; version: string }) : null
+      return r.ok ? ((await r.json()) as { sessions: number; watches: number; version: string }) : null
     } catch {
       return null
     }
