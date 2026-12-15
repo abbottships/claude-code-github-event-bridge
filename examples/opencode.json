@@ -1,0 +1,18 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "servers": {
+      "github-events": {
+        "type": "local",
+        "command": ["node", "/ABSOLUTE/PATH/TO/gh-events.mjs", "mcp"],
+        "protocol": "2026-07-28",
+        "environment": {
+          "GH_EVENTS_SECRET": "keychain:gh-events-secret",
+          "GH_EVENTS_ALLOWED_REPOS": "your-user/*",
+          "GH_EVENTS_TRUSTED_AUTHORS": "your-user",
+          "GH_EVENTS_PUBLIC_URL": "https://gh-hooks.example.com"
+        }
+      }
+    }
+  }
+}

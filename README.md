@@ -91,6 +91,22 @@ URL: https://github.com/acme/widgets/actions/runs/1
 </channel>
 ```
 
+## OpenCode (and other MCP Events clients)
+
+The same bundle also runs as a standards MCP server: `gh-events.mjs mcp`. It implements push delivery from the MCP Events extension (`io.modelcontextprotocol/events`, SEP-3415) on protocol revision 2026-07-28, so any client that supports it can subscribe. OpenCode 2.4 and later does.
+
+It shares the broker, webhooks, filters, trust rules and 24-hour buffer with Claude Code sessions, so one tunnel and one webhook serve both.
+
+**Set it up in OpenCode:**
+1. Download `gh-events.mjs` from the latest release: `gh release download --repo abbottships/claude-code-github-event-bridge --pattern gh-events.mjs`. It needs Node 22.18 or later.
+2. Add it to `opencode.json` under `mcp.servers` (see `examples/opencode.json`). The settings are the same as the Claude Code plugin's, as environment variables: `GH_EVENTS_SECRET` (a `keychain:` or `file:` reference works here too), `GH_EVENTS_ALLOWED_REPOS`, `GH_EVENTS_TRUSTED_AUTHORS`, `GH_EVENTS_PUBLIC_URL`, and optionally `GH_EVENTS_IGNORE_SENDERS` and `GH_EVENTS_PORT`. Setting `"protocol": "2026-07-28"` makes a misconfiguration fail loudly instead of silently connecting without events.
+3. Ask OpenCode something like "watch CI on PR 5 in your-user/your-repo and fix it if it fails". It creates an automation with an event trigger: server `github-events`, event `github.event`, and arguments such as `{"repo": "your-user/your-repo", "events": ["workflow_run"], "actions": ["completed"], "pr": 5}`. OpenCode asks you to approve watching the event. Each matching event then arrives in that session as a prompt, marked by OpenCode as untrusted data.
+
+**What the server offers:** one event type, `github.event`, for push delivery.
+- **Arguments** use the same filter as `watch_github`: `repo` (required), `events`, `actions`, `pr`, `branch`, `sha` and `ignore_senders`.
+- **Each event's `data`** carries the repo, event, action, PRs, branch, SHA, sender, conclusion, URL, a title, and the same summary a Claude Code session gets. Third-party text in the summary is fenced in `<untrusted>`, or withheld.
+- **Cursors** point into the broker's buffer, so a client that reconnects with its last cursor gets what it missed. If the broker restarted in between, the client gets the spec's `truncated` signal and delivery carries on.
+
 ## Security
 
 - **Network exposure.** The broker binds to `127.0.0.1` only. Webhooks are authenticated with HMAC-SHA256 checked in constant time. Requests carrying an `Origin` header are refused, which blocks web pages on your machine. Expose only `/github` through the tunnel.
@@ -117,9 +133,10 @@ claude plugin validate ./plugin && claude plugin validate .
 
 | File | What it does |
 |---|---|
-| `src/main.ts` | Entry point: the session server by default, the broker with `broker` |
+| `src/main.ts` | Entry point: the Claude Code session server by default, the broker with `broker`, the MCP Events server with `mcp` |
 | `src/shim/main.ts` | The channel MCP server (`McpServer`, zod tool schemas) |
 | `src/shim/broker-client.ts` | Connects to the broker or starts it, reconnects with `p-retry`, re-registers watches |
+| `src/mcp-events/server.ts` | `gh-events.mjs mcp`: the MCP Events server (SDK 2, protocol 2026-07-28): `events/list`, `events/stream`, cursors into the broker's buffer |
 | `src/broker/main.ts` | Broker lifecycle: the port as lock, IPC server, idle exit, version handover |
 | `src/broker/http.ts` | Webhook endpoint: Hono, with `@octokit/webhooks` for signatures and typed events |
 | `src/broker/router.ts` | Which sessions get each event; dedupe and 24-hour buffer (`lru-cache`) |
@@ -135,6 +152,12 @@ claude plugin validate ./plugin && claude plugin validate .
   - idle exit, and reporting a foreign process holding the port;
   - standing watches by repo, the catch-up buffer, untrusted-text gating, tool input validation;
   - an older broker handing over to a newer plugin version.
+- `test/mcp-events.test.ts` checks the MCP Events server with the official MCP SDK 2 client, used the way OpenCode uses it:
+  - the 2026-07-28 handshake, and `events/list` schemas that pass a strict validator;
+  - `active` first, then matching events only, each valid against `payloadSchema` with no extra properties;
+  - heartbeats, cancellation, and the spec's error codes;
+  - resuming from a cursor, a cursor from another broker, and a broker restart mid-stream;
+  - a Claude Code session and an MCP Events client sharing one broker.
 - **CI** builds the bundle once on Linux, then runs all of it on Ubuntu, macOS and Windows against both the source and that exact bundle.
 
 **Trying it in Claude Code locally.**
